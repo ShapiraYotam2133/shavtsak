@@ -11,6 +11,7 @@ import { useBarActions, type BarAction } from './ActionBar.tsx'
 import { Loader } from './Loader.tsx'
 import { PopupComponent } from './PopupComponent.tsx'
 import { TimeSwipe } from './TimeSwipe.tsx'
+import { SearchBar } from './SearchBar.tsx'
 
 const WINDOW_DAYS = 2
 const DAY_MINUTES = 24 * 60
@@ -316,14 +317,20 @@ function MemberChoices({
   needed: number | null
   onToggle: (name: string) => void
 }) {
+  const [query, setQuery] = useState('')
+  const terms = query.trim().toLocaleLowerCase('he').split(/\s+/).filter(Boolean)
+  const shown = people.filter((person) => terms.every((term) => person.name.toLocaleLowerCase('he').includes(term)))
   const full = needed !== null && picked.length >= limit
   return (
     <div className="flex min-h-0 flex-col gap-2">
       {needed !== null && <p className="m-0 text-sm font-medium text-emerald-900">נדרשים {needed} · נבחרו {picked.length}</p>}
+      <SearchBar value={query} onChange={setQuery} placeholder="חיפוש לפי שם" />
       <ChoiceList label="משתמש" tall>
         {people.length === 0 ? (
           <p className="m-0 text-sm text-emerald-800">אין משתמשים</p>
-        ) : people.map((person) => {
+        ) : shown.length === 0 ? (
+          <p className="m-0 text-sm text-emerald-800">לא נמצאו משתמשים מתאימים</p>
+        ) : shown.map((person) => {
           const selected = picked.includes(person.name)
           const blocked = blockedNames.includes(person.name) && !selected
           const grey = !blocked && !selected && full
