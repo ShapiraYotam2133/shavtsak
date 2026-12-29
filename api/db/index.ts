@@ -5,3 +5,5 @@ export { Jobs } from './jobs.ts';
 export { Missions } from './missions.ts';
 export { Globals } from './globals.ts';
 export { Assignments } from './assignments.ts';
+
+export { MissionOccurrences } from './missionOccurrences.ts';

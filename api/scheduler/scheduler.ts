@@ -5,6 +5,7 @@ import { Fairness } from './fairness.ts';
 import { Member } from './member.ts';
 import { Opening } from './opening.ts';
 import { timelineRange } from './assignmentTimeline.ts';
+import { schedulerJobForDay } from './missionOccurrence.ts';
 import type {
   ScheduledAssignment, SchedulerAssignment, SchedulerInput, SchedulerJob,
 } from './types.ts';
@@ -95,7 +96,7 @@ export class Scheduler {
     for (const assignment of doneAssignments) {
       if (!patrolIds.has(assignment.jobId)) continue;
       const member = memberByName.get(assignment.memberId);
-      const job = jobs.find((item) => item.id === assignment.jobId);
+      const job = schedulerJobForDay(jobs, assignment.jobId, assignment.day);
       if (!member || !job) continue;
       const range = timelineRange(assignment.timeline) ?? new Opening(
         job.id, job.name, assignment.day, assignment.slot,
@@ -420,7 +421,7 @@ export class Scheduler {
         continue;
       }
       // Get the job
-      const job = jobs.find((item) => item.id === assignment.jobId);
+      const job = schedulerJobForDay(jobs, assignment.jobId, assignment.day);
       if (!job) continue;
 
       // Get the range

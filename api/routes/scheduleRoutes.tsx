@@ -1,6 +1,8 @@
 import { Router, type Request, type Response } from 'express';
 import { Assignments, type AssignmentDocument } from '../db/assignments.ts';
 import { Jobs } from '../db/jobs.ts';
+import { MissionOccurrences, ensureOccurrence } from '../db/missionOccurrences.ts';
+import { effectiveSchedulerJobs, occurrenceKey, schedulerJobForDay } from '../scheduler/missionOccurrence.ts';
 import { memberCounts, Missions, type MissionLean } from '../db/missions.ts';
 import { MILLISECONDS_IN_AN_HOUR, sendError } from '../globals.ts';
 import { AssignmentEditError, AssignmentManager } from '../scheduler/assigmentManager.ts';
@@ -31,10 +33,11 @@ function storedDay(assignment: { day?: string, timestamp: Date }): string {
 // Read the schedule
 const readSchedule = async (): Promise<ScheduleData> => {
   // Get the users, missions and assignments
-  const [users, missions, assignments] = await Promise.all([
+  const [users, missions, assignments, occurrences] = await Promise.all([
     Users.find().lean(),
     Missions.find().lean(),
     Assignments.find().lean(),
+    MissionOccurrences.find().lean(),
   ]);
 
   // Create names and mission id maps. Assignments store the person's name in memberId.
@@ -66,6 +69,9 @@ const readSchedule = async (): Promise<ScheduleData> => {
 
   return {
     slots,
+    occurrences: occurrences.map(({ _id, plannedStartAt, plannedEndAt, ...occurrence }) => ({
+      ...occurrence, id: _id, plannedStartAt: plannedStartAt.toISOString(), plannedEndAt: plannedEndAt.toISOString(),
+    })),
     openings: [],
     impact: { jobCount: slots.length, mean: 0, weight: 0, gap: 0 },
   };
@@ -174,16 +180,17 @@ router.get('/', async (_req: Request, res: Response) => {
 // Create a schedule
 router.post('/', async (_req: Request, res: Response) => {
   // Get the users, missions, ranks and assignments
-  const [users, missions, ranks, assignments] = await Promise.all([
+  const [users, missions, ranks, assignments, occurrences] = await Promise.all([
     Users.find().lean(),
     Missions.find().lean(),
     MilitaryRanks.find().lean(),
     Assignments.find().lean(),
+    MissionOccurrences.find().lean(),
   ]);
 
   try {
     // Create the jobs
-    const jobs = missions.map((mission) => toSchedulerJob(mission));
+    const jobs = effectiveSchedulerJobs(missions.map((mission) => toSchedulerJob(mission)), occurrences);
     const doneAssignments = getDoneAssignments(assignments);
 
     // Use the scheduler to create the schedule
@@ -198,15 +205,32 @@ router.post('/', async (_req: Request, res: Response) => {
     if (created.length === 0) return res.json({ assignmentCount: 0, day: null });
 
     // Create the assignments
-    const missionById = new Map(jobs.map((job) => [job.id, job]));
+    const templates = new Map(missions.map(mission => [String(mission._id), mission]));
+    const storedOccurrences = new Map(occurrences.map(occurrence => [occurrence._id, occurrence]));
+    for (const assignment of created) {
+      const key = occurrenceKey(assignment.jobId, assignment.day);
+      if (storedOccurrences.has(key)) continue;
+      const template = templates.get(assignment.jobId);
+      if (!template) throw new Error('Missing mission for occurrence');
+      const occurrence = await ensureOccurrence(template, assignment.day);
+      const expected = schedulerJobForDay(jobs, assignment.jobId, assignment.day);
+      if (!expected || occurrence.startHour !== expected.startHour || occurrence.endHour !== expected.endHour ||
+          occurrence.minMembers !== expected.minMembers || occurrence.fairnessJobId !== expected.fairnessJobId ||
+          occurrence.minRank !== expected.minRank || occurrence.maxRank !== expected.maxRank ||
+          occurrence.requireBreak !== expected.requireBreak || occurrence.preferLastPatrol !== expected.preferLastPatrol ||
+          JSON.stringify(occurrence.qualifications) !== JSON.stringify(expected.qualifications)) {
+        throw new Error('Occurrence changed during scheduling; retry');
+      }
+      storedOccurrences.set(key, occurrence);
+    }
     await Assignments.insertMany(created.map((assignment) => {
       // Get the mission and the end time
-      const mission = missionById.get(assignment.jobId);
-      if (!mission) throw new Error('Missing mission for generated assignment');
+      const occurrence = storedOccurrences.get(occurrenceKey(assignment.jobId, assignment.day));
+      if (!occurrence) throw new Error('Missing occurrence for generated assignment');
       const timeline = makeAssignmentTimeline({
-        missionId: mission.id, day: assignment.day, missionName: mission.name,
-        fairnessJobId: mission.fairnessJobId, startHour: mission.startHour,
-        endHour: mission.endHour, requireBreak: mission.requireBreak,
+        missionId: occurrence.missionId, day: assignment.day, missionName: occurrence.name,
+        fairnessJobId: occurrence.fairnessJobId, startHour: occurrence.startHour,
+        endHour: occurrence.endHour, requireBreak: occurrence.requireBreak,
       });
 
       const now = new Date();
@@ -413,18 +437,17 @@ router.delete('/assignment/:id', async (req: Request, res: Response) => {
     if (!assignmentId.match(/^[a-fA-F0-9]{24}$/)) return sendError(res, 404, 'assignment_missing', 'השיבוץ לא נמצא');
 
     // Get the assignment
-    const assignment = await Assignments.findById(assignmentId).lean();
-    if (!assignment) return sendError(res, 404, 'assignment_missing', 'השיבוץ לא נמצא');
+    // AssignmentManager validates the assignment and protects already-started work.
 
     // Delete the assignment
-    await Assignments.findByIdAndDelete(assignmentId);
+    await AssignmentManager.remove(assignmentId);
 
     // Return the schedule
     const schedule = await readSchedule();
     res.json(schedule);
   } catch (error) {
     console.error(error);
-    sendError(res, 409, 'assignment_failed', 'מחיקת השיבוץ נכשלה');
+    sendAssignmentError(res, error, 'מחיקת השיבוץ נכשלה');
     return;
   }
 });

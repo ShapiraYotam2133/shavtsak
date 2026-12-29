@@ -144,3 +144,5 @@ After the pass, seats nobody could take stay empty. Repair moves a generated ass
 ## Planned assignment snapshots
 
 Newly persisted rows carry a timeline with a mission/day occurrence key, category, label, original planned clocks and full instants. Credit and availability use the stored timeline when present, falling back to the mission for older rows. Retime updates the planned snapshot. The timeline does not yet represent verified actual work or prevent destructive changes; occurrence editing, legacy backfill and historical protections are subsequent work.
+
+A materialized occurrence replaces its template for exactly one date. Other dates continue to use the recurrence. The scheduler resolves a stored assignment's mission by both ID and date rather than by ID alone. Persisting a new occurrence does not itself assert that work actually happened.

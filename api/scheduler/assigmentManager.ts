@@ -1,5 +1,7 @@
 import { RANKS, scheduledDays, type Rank } from '../../shared/systemTypes.tsx';
 import { Assignments } from '../db/assignments.ts';
+import { MissionOccurrences, ensureOccurrence } from '../db/missionOccurrences.ts';
+import { resolveStoredJob, createOccurrence, storedJobForOccurrence } from './missionOccurrence.ts';
 import { memberCounts, Missions } from '../db/missions.ts';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
 import { Users } from '../db/users.ts';
@@ -27,7 +29,7 @@ export class AssignmentManager {
   // Insert an assignment
   static async insert(input: { jobId: string, day: string, memberId: string }): Promise<void> {
     const context = await AssignmentManager.loadContext();
-    const job = context.jobs.find((item) => String(item._id) === input.jobId);
+    const job = resolveStoredJob(context.jobs, context.occurrences, input.jobId, input.day);
     if (!job) throw new AssignmentEditError(404, 'mission_missing', 'המשימה לא נמצאה');
     if (!scheduledDays(job).includes(input.day)) throw new AssignmentEditError(400, 'mission_day', 'המשימה לא רצה ביום זה');
     const user = context.users.find((item) => item.name === input.memberId);
@@ -45,6 +47,11 @@ export class AssignmentManager {
     const opening = AssignmentManager.openingFor(job, input.day, 0);
     AssignmentManager.assertEligible(member, opening, context);
     const range = opening.range();
+    const occurrence = await ensureOccurrence(job, input.day);
+    const expected = createOccurrence(job, input.day);
+    // Compare canonical data, independent of MongoDB object ordering and metadata.
+    const actual = createOccurrence(storedJobForOccurrence(occurrence), input.day);
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new AssignmentEditError(409, 'occurrence_changed', 'מופע המשימה השתנה, נסו שוב');
     await Assignments.create({
       memberId: member.name,
       jobId: input.jobId,
@@ -60,10 +67,11 @@ export class AssignmentManager {
     const context = await AssignmentManager.loadContext();
     const current = context.assignments.find((item) => String(item._id) === id);
     if (!current) throw new AssignmentEditError(404, 'assignment_missing', 'השיבוץ לא נמצא');
-    const job = context.jobs.find((item) => String(item._id) === current.jobId);
-    if (!job) throw new AssignmentEditError(404, 'mission_missing', 'המשימה לא נמצאה');
     const day = AssignmentManager.assignmentDay(current);
+    const job = resolveStoredJob(context.jobs, context.occurrences, current.jobId, day);
+    if (!job) throw new AssignmentEditError(404, 'mission_missing', 'המשימה לא נמצאה');
     if (!day || !scheduledDays(job).includes(day)) throw new AssignmentEditError(400, 'mission_day', 'המשימה לא רצה ביום זה');
+    AssignmentManager.assertNotStarted(current, job, day);
     const user = context.users.find((item) => item.name === memberId);
     if (!user) throw new AssignmentEditError(404, 'user_missing', 'המשתמש לא נמצא');
     const member = AssignmentManager.toMember(user, context.rankIds);
@@ -95,10 +103,11 @@ export class AssignmentManager {
     const context = await AssignmentManager.loadContext();
     const current = context.assignments.find((item) => String(item._id) === id);
     if (!current) throw new AssignmentEditError(404, 'assignment_missing', 'השיבוץ לא נמצא');
-    const job = context.jobs.find((item) => String(item._id) === current.jobId);
-    if (!job) throw new AssignmentEditError(404, 'mission_missing', 'המשימה לא נמצאה');
     const day = AssignmentManager.assignmentDay(current);
+    const job = resolveStoredJob(context.jobs, context.occurrences, current.jobId, day);
+    if (!job) throw new AssignmentEditError(404, 'mission_missing', 'המשימה לא נמצאה');
     if (!day || !scheduledDays(job).includes(day)) throw new AssignmentEditError(400, 'mission_day', 'המשימה לא רצה ביום זה');
+    AssignmentManager.assertNotStarted(current, job, day);
     const user = context.users.find((item) => item.name === current.memberId);
     if (!user) throw new AssignmentEditError(404, 'user_missing', 'המשתמש לא נמצא');
     const member = AssignmentManager.toMember(user, context.rankIds);
@@ -131,7 +140,7 @@ export class AssignmentManager {
       jobId = current.jobId;
       day = AssignmentManager.assignmentDay(current);
     }
-    const job = context.jobs.find((item) => String(item._id) === jobId);
+    const job = resolveStoredJob(context.jobs, context.occurrences, jobId, day);
     if (!job) throw new AssignmentEditError(404, 'mission_missing', 'המשימה לא נמצאה');
     if (!day || !scheduledDays(job).includes(day)) throw new AssignmentEditError(400, 'mission_day', 'המשימה לא רצה ביום זה');
     const taken = roster ? [] : AssignmentManager.seated(context, jobId, day, assignmentId);
@@ -160,21 +169,37 @@ export class AssignmentManager {
 
   // Remove an assignment
   static async remove(id: string): Promise<void> {
+    const context = await AssignmentManager.loadContext();
+    const current = context.assignments.find(item => String(item._id) === id);
+    if (!current) throw new AssignmentEditError(404, 'assignment_missing', 'השיבוץ לא נמצא');
+    const day = AssignmentManager.assignmentDay(current);
+    const job = resolveStoredJob(context.jobs, context.occurrences, current.jobId, day);
+    if (!job) throw new AssignmentEditError(409, 'history_protected', 'לא ניתן למחוק שיבוץ ללא הגדרת משימה');
+    AssignmentManager.assertNotStarted(current, job, day);
     const removed = await Assignments.findByIdAndDelete(id);
     if (!removed) throw new AssignmentEditError(404, 'assignment_missing', 'השיבוץ לא נמצא');
   }
 
+  private static assertNotStarted(assignment: StoredAssignment, job: StoredJob, day: string): void {
+    const span = timelineRange(assignment.timeline) ?? AssignmentManager.openingFor(job, day, 0, AssignmentManager.storedHours(assignment)).range();
+    if (!span || span.start <= Date.now()) {
+      throw new AssignmentEditError(409, 'history_protected', 'שיבוץ שכבר התחיל מוגן; שינוי היסטורי דורש פעולה ייעודית');
+    }
+  }
+
   // Load the context
   private static async loadContext(): Promise<EditContext> {
-    const [users, jobs, ranks, assignments] = await Promise.all([
+    const [users, jobs, ranks, assignments, occurrences] = await Promise.all([
       Users.find().lean<StoredUser[]>(),
       Missions.find().lean<StoredJob[]>(),
       MilitaryRanks.find().lean<{ name: string, rank_id: number }[]>(),
       Assignments.find().lean<StoredAssignment[]>(),
+      MissionOccurrences.find().lean(),
     ]);
     const catalog: SchedulerRank[] = ranks.map((rank) => ({ name: rank.name, rankId: rank.rank_id }));
     return {
       jobs,
+      occurrences,
       users,
       assignments,
       rankIds: rankLevels(catalog),
@@ -249,9 +274,9 @@ export class AssignmentManager {
         member.credit(assignment.timeline.fairnessJobId, timelineRange(assignment.timeline), assignment.timeline.requireBreak);
         continue;
       }
-      const job = context.jobs.find((item) => String(item._id) === assignment.jobId);
-      if (!job) continue;
       const day = AssignmentManager.assignmentDay(assignment);
+      const job = resolveStoredJob(context.jobs, context.occurrences, assignment.jobId, day);
+      if (!job) continue;
       if (!day) continue;
       const opening = AssignmentManager.openingFor(job, day, 0, AssignmentManager.storedHours(assignment));
       member.credit(job.jobId ?? String(job._id), opening.range(), opening.requireBreak);

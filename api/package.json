@@ -9,7 +9,7 @@
     "empty_db_test": "tsx db/scripts/empty_db_test.ts",
     "run_seed_test": "tsx db/scripts/run_seed_test.ts",
     "init_test": "tsx db/scripts/init_test.ts",
-    "test:timeline": "tsx --test scheduler/assignmentTimeline.test.ts"
+    "test:timeline": "tsx --test scheduler/assignmentTimeline.test.ts scheduler/missionOccurrence.test.ts"
   },
   "dependencies": {
     "cors": "^2.8.5",

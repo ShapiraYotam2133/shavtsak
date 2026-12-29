@@ -1,5 +1,6 @@
 import { Router, type Response } from 'express';
 import { Assignments } from '../db/assignments.ts';
+import { MissionOccurrences, freezeMissionAssignments } from '../db/missionOccurrences.ts';
 import { Jobs } from '../db/jobs.ts';
 import { memberCounts, Mission, Missions } from '../db/missions.ts';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
@@ -119,6 +120,11 @@ router.put('/:id', async (req, res) => {
     const mission = new Mission(req.body);
     if (await rejectMission(res, mission)) return;
 
+    // Preserve legacy assignment clocks and the occurrence definition before changing the recurrence.
+    const previous = await Missions.findById(missionId).lean();
+    if (!previous) return sendError(res, 404, 'mission_missing', 'המשימה אינה קיימת');
+    await freezeMissionAssignments(previous);
+
     // Update the mission
     const updated = await Missions.findByIdAndUpdate(missionId, mission.toDocument(), { new: true, runValidators: true }).lean();
 
@@ -137,11 +143,17 @@ router.delete('/:id', async (req, res) => {
     const missionId = String(req.params.id || '').trim();
     if (!missionId.match(/^[a-fA-F0-9]{24}$/)) return sendError(res, 404, 'mission_missing', 'המשימה אינה קיימת');
 
+    // Until occurrence cancellation is implemented, prevent cascading deletion of existing work.
+    const [hasAssignments, hasOccurrences] = await Promise.all([
+      Assignments.exists({ jobId: missionId }), MissionOccurrences.exists({ missionId }),
+    ]);
+    if (hasAssignments || hasOccurrences) return sendError(res, 409, 'mission_has_history', 'לא ניתן למחוק משימה שיש לה שיבוצים או מופעים שמורים');
+
     // Delete the mission
     const removed = await Missions.findByIdAndDelete(missionId).lean();
     if (!removed) return sendError(res, 404, 'mission_missing', 'המשימה אינה קיימת');
 
-    await Assignments.deleteMany({ jobId: missionId });
+    // Existing assignment rows are never cascade-deleted by this route.
     res.status(204).end();
   } catch (error) {
     console.error(error);

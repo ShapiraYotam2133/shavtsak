@@ -291,8 +291,28 @@ export type FairnessTable = {
     }[]
 }
 
+export type MissionOccurrenceRecord = {
+    id: string
+    missionId: string
+    day: string
+    name: string
+    fairnessJobId: string
+    startHour: string
+    endHour: string
+    minMembers: number
+    maxMembers: number
+    minRank: string
+    maxRank: string
+    qualifications: string[]
+    requireBreak: boolean
+    preferLastPatrol: boolean
+    plannedStartAt: string
+    plannedEndAt: string
+}
+
 // Shared schedule
 export type ScheduleData = {
+    occurrences?: MissionOccurrenceRecord[]
     slots: ScheduleSlot[]
     impact: Impact
     openings?: ScheduleOpening[]

@@ -1,5 +1,6 @@
 import type { EligibilitySnapshot } from '../../shared/systemTypes.tsx';
 import type { AssignmentTimeline } from './assignmentTimeline.ts';
+import type { MissionOccurrence } from './missionOccurrence.ts';
 
 export type PresenceStatus = 'home' | 'miluim' | 'go' | 'return'
 
@@ -121,6 +122,7 @@ export type StoredAssignment = {
 
 export type EditContext = {
   jobs: StoredJob[]
+  occurrences: MissionOccurrence[]
   users: StoredUser[]
   assignments: StoredAssignment[]
   rankIds: Map<string, number>
