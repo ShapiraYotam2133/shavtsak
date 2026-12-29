@@ -22,7 +22,7 @@ const toRecord = (
     _id: unknown, name: string, jobId: string, startDate: string, endDate: string,
     weekdays: MissionRecord['weekdays'], requiredMembers?: number, minMembers?: number, maxMembers?: number, startHour: string,
     endHour: string, minRank: MissionRecord['minRank'], maxRank: MissionRecord['maxRank'],
-    qualifications?: string[], requireBreak: boolean, preferLastPatrol?: boolean
+    qualifications?: string[], requireBreak: boolean, restBeforeHours?:number, restAfterHours?:number, restAdvisory?:boolean, preferLastPatrol?: boolean
   }): MissionRecord => {
   const counts = memberCounts(mission) ?? { minMembers: 1, maxMembers: 1 };
   return {
@@ -40,6 +40,7 @@ const toRecord = (
     maxRank: mission.maxRank,
     qualifications: mission.qualifications ?? [],
     requireBreak: mission.requireBreak,
+    restBeforeHours:mission.restBeforeHours,restAfterHours:mission.restAfterHours,restAdvisory:mission.restAdvisory,
     preferLastPatrol: mission.preferLastPatrol === true,
   };
 }

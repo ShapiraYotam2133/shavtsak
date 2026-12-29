@@ -4,7 +4,8 @@ import { Eligibility } from './eligibility.ts';
 import { Fairness } from './fairness.ts';
 import { Member } from './member.ts';
 import { Opening } from './opening.ts';
-import { timelineRange } from './assignmentTimeline.ts';
+import { makeAssignmentTimeline, timelineRange, clockRange } from './assignmentTimeline.ts';
+import { localClock, missingSpans, segmentTimeline } from './livePlanning.ts';
 import { schedulerJobForDay } from './missionOccurrence.ts';
 import type {
   ScheduledAssignment, SchedulerAssignment, SchedulerInput, SchedulerJob,
@@ -39,7 +40,7 @@ export class Scheduler {
 
     const eligibility = new Eligibility(rankIds);  // Eligibility object
     const horizon = Scheduler.horizonOf(members);  // Set of days
-    const openings = Scheduler.openSlots(input.jobs, horizon, input.doneAssignments);  // Array of openings
+    const openings = Scheduler.openSlots(input.jobs, horizon, input.doneAssignments, input.now ?? Date.now());  // Array of openings
 
     // Generate a map for all members that can perform the missions
     const availabilityMap = Scheduler.availableMembersForJobMap(members, input.jobs, eligibility);
@@ -54,14 +55,18 @@ export class Scheduler {
   }
 
   // Return the eligible members for an opening
-  private static eligibleFor(opening: Opening, availabilityMap: ReadonlyMap<string, Member[]>, eligibility: Eligibility, isBias = false): Member[] {
+  private static eligibleFor(opening: Opening, availabilityMap: ReadonlyMap<string, Member[]>, eligibility: Eligibility, _isBias = false): Member[] {
     const mappedMembers = availabilityMap.get(opening.fairnessJobId) ?? [];
-    return mappedMembers.filter((m) => eligibility.isAllowed(m, opening, isBias) && m.dutyStatus(opening.day) === 'miluim');
+    return mappedMembers.filter((m) => eligibility.isAllowed(m, opening) && m.covers(opening.range()!));
   }
 
   // Create an assignment for a member
   private static assignmentOf(member: Member, opening: Opening): ScheduledAssignment {
+    const range=opening.range()!;
+    // Base clocks provide a valid template; the absolute segment is authoritative.
+    const timeline=segmentTimeline(makeAssignmentTimeline({missionId:opening.jobId,day:opening.day,missionName:opening.jobName,fairnessJobId:opening.fairnessJobId,startHour:"00:00",endHour:"00:00",requireBreak:opening.requireBreak,...opening.rest}),range.start,range.end);
     return {
+      timeline,
       memberId: member.name,
       jobId: opening.jobId,
       day: opening.day,
@@ -70,7 +75,7 @@ export class Scheduler {
       eligibilitySnapshot: {
         rank: member.rank,
         qualifications: [...member.qualifications],
-        dayStatus: member.dutyStatus(opening.day) ?? 'miluim',
+        dayStatus: 'miluim',
         weight: member.weight,
       },
     };
@@ -94,6 +99,7 @@ export class Scheduler {
     const patrolSeats: PatrolSeat[] = [];
     const memberByName = new Map(members.map((member) => [member.name, member]));
     for (const assignment of doneAssignments) {
+      if(assignment.cancelled) continue;
       if (!patrolIds.has(assignment.jobId)) continue;
       const member = memberByName.get(assignment.memberId);
       const job = schedulerJobForDay(jobs, assignment.jobId, assignment.day);
@@ -140,7 +146,7 @@ export class Scheduler {
     // Placement helper function
     const place = (member: Member, opening: Opening, range: NonNullable<ReturnType<Opening['range']>>) => {
       // Credit the member
-      member.credit(opening.fairnessJobId, range, opening.requireBreak);
+      member.credit(opening.fairnessJobId, range, opening.requireBreak, {...opening.rest,occurrenceKey:opening.jobId+"|"+opening.day});
 
       // Create an assignment for the member
       const assignment = Scheduler.assignmentOf(member, opening);
@@ -172,7 +178,7 @@ export class Scheduler {
       try {
         return Scheduler.eligibleFor(opening, availabiltyMap, eligibility).includes(placement.member);
       } finally {
-        placement.member.credit(placement.opening.fairnessJobId, placement.range, placement.opening.requireBreak);
+        placement.member.credit(placement.opening.fairnessJobId, placement.range, placement.opening.requireBreak,{...placement.opening.rest,occurrenceKey:placement.opening.jobId+"|"+placement.opening.day});
       }
     };
 
@@ -216,7 +222,7 @@ export class Scheduler {
     // Starvation helper function
     const starvesLater = (member: Member, opening: Opening, range: NonNullable<ReturnType<Opening['range']>>, index: number) => {
       const before = openings.slice(index + 1).map((later) => Scheduler.eligibleFor(later, availabiltyMap, eligibility).length);
-      member.credit(opening.fairnessJobId, range, opening.requireBreak);
+      member.credit(opening.fairnessJobId, range, opening.requireBreak, {...opening.rest,occurrenceKey:opening.jobId+"|"+opening.day});
 
       // Check if the member starves later
       const starved = openings.slice(index + 1).some((later, offset) => (
@@ -335,44 +341,32 @@ export class Scheduler {
 
   // Get sorted array of openings
   private static openSlots(
-    jobs: readonly SchedulerJob[],
-    horizon: ReadonlySet<string>,
-    doneAssignments: readonly SchedulerAssignment[],
+    jobs: readonly SchedulerJob[], horizon: ReadonlySet<string>,
+    doneAssignments: readonly SchedulerAssignment[], now:number,
   ): Opening[] {
     // Set of keys for filled slots
-    const filled = new Set(doneAssignments.map((a) => Scheduler.slotKey(a.jobId, a.day, a.slot)));
-
     const openings: Opening[] = [];
     for (const job of jobs) {
       const numOfRequiredMembers = Math.max(0, Math.floor(job.minMembers));
-
       // Iterate over the days
-      const days = [...new Set(job.days)].sort();
-      for (const day of days) {
+      for (const day of [...new Set(job.days)].sort()) {
         // Check if in the horizon
-        if (!horizon.has(day)) continue;
-
+        if (!horizon.has(day) && day >= [...horizon].sort()[0]) continue;
+        const planned = job.plannedStartAt && job.plannedEndAt ?
+          {start:new Date(job.plannedStartAt).getTime(),end:new Date(job.plannedEndAt).getTime()} :
+          clockRange(day,job.startHour,job.endHour);
+        if (!planned) continue;
+        if(!horizon.size || planned.end<=now)continue;
+        const window={start:Math.max(planned.start,Math.ceil(now/60000)*60000),end:planned.end};
+        const coverage=doneAssignments.filter(a=>!a.cancelled && a.jobId===job.id && a.day===day)
+          .flatMap(a=>{const span=timelineRange(a.timeline)??clockRange(day,a.startHour||job.startHour,a.endHour||job.endHour);return span?[span]:[];});
         // Iterate over the slots
-        for (let slot = 0; slot < numOfRequiredMembers; slot += 1) {
+        const missing=missingSpans(window,coverage,numOfRequiredMembers);
+        for (const [slot,span] of missing.entries()) {
           // Check if the slot is filled
-          const key = Scheduler.slotKey(job.id, day, slot);
-          if (filled.has(key)) continue;
-
           // Create the opening
-          openings.push(new Opening(
-            job.id,
-            job.name,
-            day,
-            slot,
-            job.startHour,
-            job.endHour,
-            job.minRank,
-            job.maxRank,
-            job.qualifications,
-            job.requireBreak,
-            job.fairnessJobId,
-            job.preferLastPatrol,
-          ));
+          openings.push(new Opening(job.id,job.name,day,slot,localClock(span.start),localClock(span.end),
+            job.minRank,job.maxRank,job.qualifications,job.requireBreak,job.fairnessJobId,job.preferLastPatrol,span,job));
         }
       }
     }
@@ -412,12 +406,13 @@ export class Scheduler {
     const memberById = new Map(members.map((member) => [member.name, member]));
 
     for (const assignment of doneAssignments) {
+      if(assignment.cancelled) continue;
       // Get the member
       const member = memberById.get(assignment.memberId);
       if (!member) continue;
 
       if (assignment.timeline) {
-        member.credit(assignment.timeline.fairnessJobId, timelineRange(assignment.timeline), assignment.timeline.requireBreak);
+        member.credit(assignment.timeline.fairnessJobId, timelineRange(assignment.timeline), assignment.timeline.requireBreak, {...assignment.timeline,occurrenceKey:assignment.timeline.occurrenceKey});
         continue;
       }
       // Get the job
@@ -434,7 +429,7 @@ export class Scheduler {
       ).range();
 
       // Credit the member
-      member.credit(job.fairnessJobId, range, job.requireBreak);
+      member.credit(job.fairnessJobId, range, job.requireBreak, {...job,occurrenceKey:job.id+"|"+assignment.day});
     }
   }
 

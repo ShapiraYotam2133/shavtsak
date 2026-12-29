@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx'
-import type { ScheduleSlot } from './systemTypes.tsx'
+import type { ScheduleSlot, FairnessTable } from './systemTypes.tsx'
 
 export type UserExcelRow = {
   name: string
@@ -530,6 +530,7 @@ export function exportFairnessExcel(
   people: readonly FairnessExportPerson[],
   missions: readonly FairnessExportMission[],
   jobs: readonly FairnessExportJob[],
+  summary?: FairnessTable,
 ): void {
   const roster = [...people].sort((left, right) => left.name.localeCompare(right.name, 'he'))
   const roles = [...jobs].sort((left, right) => left.name.localeCompare(right.name, 'he') || left.id.localeCompare(right.id))
@@ -545,6 +546,11 @@ export function exportFairnessExcel(
     const own = ordered.filter((mission) => mission.jobId === job.id)
     if (own.length === 0) continue
     XLSX.utils.book_append_sheet(book, countSheet(own, roster), sheetTitle(job.name, used))
+  }
+  if(summary){
+    const header=['שם',...summary.jobs.flatMap(j=>[j.name+' – משימות',j.name+' – שעות מתוכננות',j.name+' – שעות מתועדות'])]
+    const rows=summary.rows.map(r=>[r.name,...r.counts.flatMap((n,i)=>[n,r.hours?.[i]??0,r.confirmedHours?.[i]??0])])
+    XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([header,...rows]),sheetTitle('סיכום שעות וצדק',used))
   }
   XLSX.writeFile(book, 'טבלת צדק.xlsx')
 }

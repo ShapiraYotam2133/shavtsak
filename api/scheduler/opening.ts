@@ -1,6 +1,7 @@
 import { clockRange } from './assignmentTimeline.ts';
 export { clockInstant } from './assignmentTimeline.ts';
 import type { TimeRange } from './types.ts';
+import { restRules, type RestSettings } from './livePlanning.ts';
 
 // One member-sized place on one job and day.
 export class Opening {
@@ -17,9 +18,13 @@ export class Opening {
     readonly requireBreak: boolean,
     readonly fairnessJobId: string,
     readonly preferLastPatrol = false,
+    readonly absoluteRange?: TimeRange,
+    readonly restSettings: RestSettings = {},
   ) {}
 
+  get rest() { return restRules({requireBreak:this.requireBreak,...this.restSettings}); }
+
   range(): TimeRange | null {
-    return clockRange(this.day, this.startHour, this.endHour);
+    return this.absoluteRange ?? clockRange(this.day, this.startHour, this.endHour);
   }
 }

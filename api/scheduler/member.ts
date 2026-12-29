@@ -1,10 +1,11 @@
 import type { DayStatus, Rank } from '../../shared/systemTypes.tsx';
-import { DEFAULT_ASSIGNMENT_WEIGHT, DEFAULT_HORIZON, HOURS_AFTER_ASSIGNMENT } from './constants.tsx';
+import { DEFAULT_ASSIGNMENT_WEIGHT, DEFAULT_HORIZON } from './constants.tsx';
+import { restRules, restDeficits, type RestRules, type RestSettings } from './livePlanning.ts';
 import type { PresenceStatus, TimeRange } from './types.ts';
 import { dateToDayKey, dayTimeToMiliseconds, shiftDay } from '../globals.ts';
 
 // Shift span type
-type DayAssignment = TimeRange & { requireBreak: boolean };
+type DayAssignment = TimeRange & RestRules & { requireBreak:boolean; jobId:string; occurrenceKey?:string };
 
 // Member status type
 export type MemberStatus = {
@@ -25,6 +26,8 @@ export class Member {
   // Schedule properties
   private readonly dayAssignments: DayAssignment[] = [];
   private readonly jobCounter = new Map<string, number>();
+  private readonly occurrenceRefs = new Map<string, number>();
+  private readonly jobHours = new Map<string, number>();
   private readonly statusByDay = new Map<string, PresenceStatus>();
   public horizon: string[] = []; // String dates of the member's presence horizon
   private presence: TimeRange[] = []; // Presence intervals of the member
@@ -147,10 +150,22 @@ export class Member {
   }
 
   // Credit a finished assignment to the member
-  credit(jobId: string, range: TimeRange | null, requireBreak = false): void {
-    this.jobCounter.set(jobId, this.countOf(jobId) + 1);
-    
-    if (range) this.dayAssignments.push({ ...range, requireBreak });
+  credit(jobId: string, range: TimeRange | null, requireBreak = false, settings:RestSettings & {occurrenceKey?:string} = {}): void {
+    const key = settings.occurrenceKey ? jobId + '|' + settings.occurrenceKey : undefined;
+    const refs = key ? (this.occurrenceRefs.get(key) ?? 0) : 0;
+    if (!refs) this.jobCounter.set(jobId, this.countOf(jobId) + 1);
+    if (key) this.occurrenceRefs.set(key,refs+1);
+    if (range) {
+      this.jobHours.set(jobId,this.hoursOf(jobId)+(range.end-range.start)/3600000);
+      this.dayAssignments.push({ ...range, requireBreak, ...restRules({requireBreak,...settings}), jobId, occurrenceKey:key });
+    }
+  }
+  hoursOf(jobId:string):number { return this.jobHours.get(jobId) ?? 0; }
+  restConflicts(range:TimeRange,rules:RestRules) {
+    return this.dayAssignments.flatMap(span=>restDeficits(range,rules,{
+      previous:span.end<=range.start ? span : null,
+      next:span.start>=range.end ? span : null,
+    }).map(deficit=>({...deficit,jobId:span.jobId,start:span.start,end:span.end})));
   }
 
   // Check if the member covers the given time range
@@ -169,8 +184,7 @@ export class Member {
     if (cursor >= range.end) return true;
 
     // Check if the member covers the given time range past the horizon
-    const horizonEnd = dayTimeToMiliseconds(shiftDay(this.horizon[2], 1), '00:00');
-    return horizonEnd !== null && cursor >= horizonEnd && range.end > cursor;
+    return false;
   }
 
   // Calculate the distance of both before and after shifts from the given time range
@@ -178,19 +192,23 @@ export class Member {
     const { previous, nextStart } = this.nearestShift(range);
     
     // Calculations for before and after shifts
-    const beforeRest = previous ? Math.abs((range.start - previous.end) - HOURS_AFTER_ASSIGNMENT) : 0;
-    const afterRest = nextStart ? Math.abs((nextStart - range.end) - HOURS_AFTER_ASSIGNMENT) : 0;
-
-    return beforeRest + afterRest;
+    const cap = 24 * 3600000;
+    const beforeRest = previous ? Math.min(cap, Math.max(0,range.start-previous.end)) : cap;
+    const afterRest = nextStart !== null ? Math.min(cap,Math.max(0,nextStart-range.end)) : cap;
+    return 1 - (beforeRest+afterRest)/(2*cap);
   }
 
   // Release a finished assignment from the member
   release(jobId: string, range: TimeRange): void {
     // Decrement the job counter
-    this.jobCounter.set(jobId, Math.max(0, this.countOf(jobId) - 1));
-
     // Remove the assignment from the day assignments
-    const index = this.dayAssignments.findIndex((r) => r.start === range.start && r.end === range.end);
-    if (index >= 0) this.dayAssignments.splice(index, 1);
+    const index = this.dayAssignments.findIndex((r) => r.jobId===jobId && r.start === range.start && r.end === range.end);
+    if (index < 0) return;
+    const [removed]=this.dayAssignments.splice(index,1);
+    const key=removed.occurrenceKey;
+    const refs=key ? Math.max(0,(this.occurrenceRefs.get(key)??1)-1) : 0;
+    if(key) { if(refs) this.occurrenceRefs.set(key,refs); else this.occurrenceRefs.delete(key); }
+    if(!refs) this.jobCounter.set(jobId,Math.max(0,this.countOf(jobId)-1));
+    this.jobHours.set(jobId,Math.max(0,this.hoursOf(jobId)-(range.end-range.start)/3600000));
   }
 }

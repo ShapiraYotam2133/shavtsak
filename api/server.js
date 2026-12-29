@@ -17,6 +17,17 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+// Serialize mutations in the single API process so scheduler runs and live edits cannot race.
+let writeQueue = Promise.resolve();
+app.use((req,res,next)=>{
+  if(['GET','HEAD','OPTIONS'].includes(req.method))return next();
+  const ready=writeQueue;
+  let release;
+  writeQueue=new Promise(resolve=>{release=resolve;});
+  res.once('finish',()=>void ready.then(release));res.once('close',()=>{if(!res.headersSent)void ready.then(release);});
+  void ready.then(()=>{if(!res.destroyed)next();else release();});
+});
+
 // Routes
 app.use('/api/users', userRoutes);
 app.use('/api/schedule', scheduleRoutes);

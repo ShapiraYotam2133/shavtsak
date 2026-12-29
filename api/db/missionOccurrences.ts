@@ -19,6 +19,8 @@ const schema = new Schema<MissionOccurrence>({
   maxRank: { type: String, required: true },
   qualifications: { type: [String], default: [] },
   requireBreak: { type: Boolean, required: true },
+  restBeforeHours:{type:Number,min:0,max:72},restAfterHours:{type:Number,min:0,max:72},restAdvisory:{type:Boolean,default:false},
+  revisions:{type:[new Schema({at:Date,previousStartAt:Date,previousEndAt:Date,minMembers:Number,maxMembers:Number},{_id:false})],default:undefined},
   preferLastPatrol: { type: Boolean, default: false },
   plannedStartAt: { type: Date, required: true },
   plannedEndAt: { type: Date, required: true },
@@ -57,6 +59,7 @@ export async function freezeMissionAssignments(job: StoredJob): Promise<void> {
       missionId: occurrence.missionId, day, missionName: occurrence.name,
       fairnessJobId: occurrence.fairnessJobId, startHour: row.startHour || occurrence.startHour,
       endHour: row.endHour || occurrence.endHour, requireBreak: occurrence.requireBreak,
+      restBeforeHours:occurrence.restBeforeHours,restAfterHours:occurrence.restAfterHours,restAdvisory:occurrence.restAdvisory,
     });
     await Assignments.updateOne({
       _id: row._id, $or: [{ timeline: { $exists: false } }, { timeline: null }],

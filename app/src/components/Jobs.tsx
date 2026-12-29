@@ -53,6 +53,9 @@ export function Jobs() {
   const [maxRank, setMaxRank] = useState('')
   const [qualifications, setQualifications] = useState<string[]>([])
   const [requireBreak, setRequireBreak] = useState(true)
+  const [restBefore,setRestBefore]=useState('0')
+  const [restAfter,setRestAfter]=useState('8')
+  const [restAdvisory,setRestAdvisory]=useState(false)
   const [preferLastPatrol, setPreferLastPatrol] = useState(false)
 
   const load = useCallback(async () => {
@@ -93,6 +96,7 @@ export function Jobs() {
     setMaxRank(ranks[ranks.length - 1]?.name || ranks[0]?.name || '')
     setQualifications([])
     setRequireBreak(true)
+    setRestBefore('0');setRestAfter('8');setRestAdvisory(false)
     setPreferLastPatrol(false)
     setFormError(null)
   }
@@ -123,6 +127,7 @@ export function Jobs() {
     setMaxRank(job.maxRank)
     setQualifications([...job.qualifications])
     setRequireBreak(job.requireBreak)
+    setRestBefore(String(job.restBeforeHours??0));setRestAfter(String(job.restAfterHours??(job.requireBreak?8:0)));setRestAdvisory(job.restAdvisory===true)
     setPreferLastPatrol(job.preferLastPatrol === true)
     setFormError(null)
     setNotice(null)
@@ -193,6 +198,7 @@ export function Jobs() {
       setFormError('הדרגה המזערית גבוהה מהמרבית')
       return
     }
+    if([restBefore,restAfter].some(v=>v.trim()===''||!Number.isFinite(Number(v))||Number(v)<0||Number(v)>72)){setFormError('שעות המנוחה חייבות להיות בין 0 ל־72');return}
     const payload = {
       name: name.trim(),
       jobId: jobId.trim(),
@@ -206,7 +212,7 @@ export function Jobs() {
       minRank,
       maxRank,
       qualifications: catalog.map((item) => item.name).filter((item) => qualifications.includes(item)),
-      requireBreak,
+      requireBreak, restBeforeHours:Number(restBefore),restAfterHours:Number(restAfter),restAdvisory,
       preferLastPatrol,
     }
     setPending(true)
@@ -457,10 +463,13 @@ export function Jobs() {
               className="size-5 accent-emerald-600"
               checked={requireBreak}
               disabled={pending}
-              onChange={(event) => setRequireBreak(event.target.checked)}
+              onChange={(event) => {setRequireBreak(event.target.checked);setRestAfter(event.target.checked?'8':'0')}}
             />
-            דורש הפסקה
+            ברירת מחדל של מנוחה לאחר המשימה
           </label>
+          <label>שעות מנוחה לפני <input type="number" min="0" max="72" step="0.25" value={restBefore} onChange={e=>setRestBefore(e.target.value)} className="border rounded p-2 w-full" /></label>
+          <label>שעות מנוחה אחרי <input type="number" min="0" max="72" step="0.25" value={restAfter} onChange={e=>setRestAfter(e.target.value)} className="border rounded p-2 w-full" /></label>
+          <label className="flex gap-2"><input type="checkbox" checked={restAdvisory} onChange={e=>setRestAdvisory(e.target.checked)} /> מנוחה ניתנת להחרגה מנומקת (לא לדרישות מחייבות)</label>
           <label className="flex items-center gap-3 text-sm font-medium text-emerald-900">
             <input
               type="checkbox"

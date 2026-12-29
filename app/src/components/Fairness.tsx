@@ -53,10 +53,12 @@ export function Fairness() {
       try {
         const [directory, missions, schedule] = await Promise.all([listUsers(), listJobs(), getSchedule()])
         const counts = new Map<string, number>()
+        const seen=new Set<string>()
         for (const slot of schedule.slots) {
-          if (!slot.memberId || !slot.jobId) continue
+          if (slot.cancelled || !slot.memberId || !slot.jobId) continue
           const key = `${slot.memberId}\0${slot.jobId}`
-          counts.set(key, (counts.get(key) ?? 0) + 1)
+          const occurrence=key+'|'+(slot.occurrenceKey??slot.day)
+          if(!seen.has(occurrence)){seen.add(occurrence);counts.set(key,(counts.get(key)??0)+1)}
         }
         exportFairnessExcel(
           directory.users.map((person) => ({
@@ -70,7 +72,7 @@ export function Fairness() {
             jobId: mission.jobId,
             startHour: mission.startHour,
           })),
-          table.jobs,
+          table.jobs,table,
         )
         setExportPhase('done')
         if (exportTimer.current !== null) window.clearTimeout(exportTimer.current)
@@ -118,7 +120,7 @@ export function Fairness() {
               <tr>
                 <th className="sticky top-0 right-0 z-30 border-b border-emerald-100 bg-white px-3 py-2 text-right text-[11px] font-medium text-emerald-800">שם</th>
                 {table.jobs.map((job) => (
-                  <th key={job.id} className="sticky top-0 z-20 border-b border-emerald-100 bg-white px-3 py-2 text-center text-[11px] font-medium text-emerald-800">{job.name}</th>
+                  <th key={job.id} className="sticky top-0 z-20 border-b border-emerald-100 bg-white px-3 py-2 text-center text-[11px] font-medium text-emerald-800">{job.name}<span className="block text-[10px]">משימות · שעות מתוכננות · שעות מתועדות</span></th>
                 ))}
               </tr>
             </thead>
@@ -127,7 +129,7 @@ export function Fairness() {
                 <tr key={row.name}>
                   <th className="sticky right-0 z-10 border-t border-emerald-100 bg-white px-3 py-2 text-right font-semibold text-emerald-950">{row.name}</th>
                   {row.counts.map((count, index) => (
-                    <td key={table.jobs[index]?.id ?? index} className="border-t border-emerald-100 px-3 py-2 text-center text-emerald-950">{count}</td>
+                    <td key={table.jobs[index]?.id ?? index} className="border-t border-emerald-100 px-3 py-2 text-center text-emerald-950">{count} · {(row.hours?.[index]??0).toFixed(1)} · {(row.confirmedHours?.[index]??0).toFixed(1)}</td>
                   ))}
                 </tr>
               ))}

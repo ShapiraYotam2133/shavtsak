@@ -108,3 +108,28 @@ On macOS or Linux, use `NODE_ENV=production npm start` instead of `set`.
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — data, screens, and how the client loads
 - [`api/scheduler/DESIGN.md`](api/scheduler/DESIGN.md) — eligibility, fairness, and the fill algorithm
+
+
+## Live scheduling (development branch)
+
+- Create a one-off mission by setting its start and end dates to the same day and selecting that weekday.
+- In ניהול שיבוצים, select a mission and use the edit or add action. The live editor can add a locked manual assignment, record an actual finish, replace a person from an effective time, cancel a future seat, toggle its lock, or change the occurrence end and staffing.
+- A run fills missing future intervals only. Existing seats, including locked ones, are retained. Clearing the future schedule leaves locked and started assignments intact.
+- An occurrence edit does not edit the recurring template. Shortening retains the processed work; extension checks the continuing members. If reducing staffing, finish/cancel excess seats first.
+- Set before/after rest thresholds per mission. Automatic placement respects them; manual overrides are allowed only for explicitly advisory thresholds, require a reason and never bypass overlap, qualification, rank or known presence. Missing data is not proof of actual rest.
+- Fairness counts one occurrence per member, sums effective planned hours, and separately displays explicitly confirmed hours. Ranking is a heuristic (60% rest, 40% fairness; counts and hours equally weighted in the fairness component), not a guaranteed mathematical optimum.
+- The app is still unauthenticated. Do not expose it publicly or store real personal information in the Git repository.
+
+### Before enabling live scheduling
+
+Use a **test database** with MongoDB configured as a replica set (including a single-node replica set), or another transaction-capable deployment. Standalone MongoDB cannot safely execute the live editor's transactions; the editor rejects changes rather than saving them partially. Back up before migration. With the API stopped, set the test database MONGODB_URI in api/.env, then:
+
+```bash
+cd api
+npm run migrate:segments
+npm run migrate:segments -- --apply
+npm run test:timeline
+```
+
+The first migration command is read-only; the second initializes cancellation flags and replaces the old unique index with the active segment index. It does not delete assignment rows. Keep the API as a single process; multi-instance write coordination and browser/database integration tests are still required before production. Server calendar defaults to Asia/Jerusalem; use that time zone on client devices too. Do not infer actual attendance for historical rows: confirmed hours require explicit recording.
+

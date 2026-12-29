@@ -146,3 +146,8 @@ After the pass, seats nobody could take stay empty. Repair moves a generated ass
 Newly persisted rows carry a timeline with a mission/day occurrence key, category, label, original planned clocks and full instants. Credit and availability use the stored timeline when present, falling back to the mission for older rows. Retime updates the planned snapshot. The timeline does not yet represent verified actual work or prevent destructive changes; occurrence editing, legacy backfill and historical protections are subsequent work.
 
 A materialized occurrence replaces its template for exactly one date. Other dates continue to use the recurrence. The scheduler resolves a stored assignment's mission by both ID and date rather than by ID alone. Persisting a new occurrence does not itself assert that work actually happened.
+
+
+## Live segments (dev-yotam)
+
+For each frozen occurrence, absolute timestamps identify the intended span. Existing effective assignment segments are immutable to automatic runs; a manual finish shortens the effective span and retains the prior plan, while a future cancellation marks the row cancelled. New automatic seats are generated only from now forward over uncovered staffing intervals. Manual replacement and occurrence edits use transactions. Before/after rest thresholds are evaluated against existing assignments; advisory violations need explicit manual justification and may not override other eligibility constraints. Ranking compares count and duration for the qualified cohort, with rest preferred. The previous algorithm description above describes the baseline before live segments.

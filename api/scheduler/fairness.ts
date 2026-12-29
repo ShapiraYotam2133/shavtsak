@@ -21,11 +21,21 @@ export class Fairness {
     // Calculate the mean of the members who are in miluim and can do this job
     const mean = this.mean(members, jobId);
 
-    let ranked = [...eligible];
+    const counts = members.map(m=>m.countOf(jobId));
+    const hours = members.map(m=>m.hoursOf(jobId));
+    const countSpan = Math.max(1, ...counts)-Math.min(0,...counts);
+    const hourSpan = Math.max(1,...hours)-Math.min(0,...hours);
+    const meanHours = hours.reduce((a,b)=>a+b,0)/Math.max(1,hours.length);
+    const ranked = [...eligible];
     ranked.sort((mem_l, mem_r) => {
       // Sort by gap from the mean
-      const gap = (mem_l.countOf(jobId) - mean) - (mem_r.countOf(jobId) - mean);
-      if (gap !== 0) return gap;
+      const score = (member:Member) => {
+        const count = member.countOf(jobId);
+        const fairness = 0.5*(count-mean)/countSpan + 0.5*(member.hoursOf(jobId)-meanHours)/hourSpan;
+        return 0.4*fairness + 0.6*(range ? member.restDistance(range) : 0);
+      };
+      const gap = score(mem_l)-score(mem_r);
+      if (Math.abs(gap)>1e-10) return gap;
 
       // Sort by rest distance
       if (range) {

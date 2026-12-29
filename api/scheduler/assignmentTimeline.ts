@@ -8,6 +8,9 @@ export type AssignmentTimeline = {
   startAt: Date
   endAt: Date
   requireBreak: boolean
+  restBeforeHours?: number
+  restAfterHours?: number
+  restAdvisory?: boolean
 };
 
 const DAY_HOUR = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
@@ -42,6 +45,7 @@ export function clockRange(day: string, startHour: string, endHour: string): { s
 export function makeAssignmentTimeline(input: {
   missionId: string, day: string, missionName: string, fairnessJobId: string,
   startHour: string, endHour: string, requireBreak: boolean,
+  restBeforeHours?:number, restAfterHours?:number, restAdvisory?:boolean,
 }): AssignmentTimeline {
   const span = clockRange(input.day, input.startHour, input.endHour);
   if (!span) throw new TypeError('Invalid assignment range');
@@ -54,6 +58,7 @@ export function makeAssignmentTimeline(input: {
     startAt: new Date(span.start),
     endAt: new Date(span.end),
     requireBreak: input.requireBreak,
+    restBeforeHours:input.restBeforeHours, restAfterHours:input.restAfterHours, restAdvisory:input.restAdvisory,
   };
 }
 

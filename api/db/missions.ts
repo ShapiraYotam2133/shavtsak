@@ -1,4 +1,5 @@
 import { Schema, model } from 'mongoose';
+import { restRules } from '../scheduler/livePlanning.ts';
 import { WEEKDAYS, type MissionRecord, type Weekday } from '../../shared/systemTypes.tsx';
 
 // weekdays use the local calendar: 0 is Sunday and 6 is Saturday.
@@ -18,6 +19,9 @@ export type MissionDocument = {
   maxRank: string
   qualifications: string[]
   requireBreak: boolean
+  restBeforeHours?: number
+  restAfterHours?: number
+  restAdvisory?: boolean
   preferLastPatrol: boolean
 };
 
@@ -55,6 +59,9 @@ export class Mission {
   readonly maxRank: string;
   readonly qualifications: string[];
   readonly requireBreak: boolean;
+  readonly restBeforeHours: number;
+  readonly restAfterHours: number;
+  readonly restAdvisory: boolean;
   readonly preferLastPatrol: boolean;
 
   constructor(body: unknown) {
@@ -75,6 +82,9 @@ export class Mission {
       maxRank?: unknown
       qualifications?: unknown
       requireBreak?: unknown
+      restBeforeHours?: unknown
+      restAfterHours?: unknown
+      restAdvisory?: unknown
       preferLastPatrol?: unknown
     };
     if (typeof data.name !== 'string' || data.name.trim() === '') throw new TypeError('mission is invalid');
@@ -105,6 +115,12 @@ export class Mission {
     this.maxRank = data.maxRank.trim();
     this.qualifications = [...new Set(data.qualifications.map((item) => item.trim()).filter((item) => item !== ''))];
     this.requireBreak = data.requireBreak ?? true;
+    if (data.restBeforeHours !== undefined && typeof data.restBeforeHours !== 'number' ||
+        data.restAfterHours !== undefined && typeof data.restAfterHours !== 'number' ||
+        data.restAdvisory !== undefined && typeof data.restAdvisory !== 'boolean') throw new TypeError('Invalid rest settings');
+    const rest = restRules({ requireBreak:this.requireBreak, restBeforeHours: data.restBeforeHours as number | undefined,
+        restAfterHours:data.restAfterHours as number | undefined, restAdvisory:data.restAdvisory as boolean | undefined });
+    this.restBeforeHours = rest.restBeforeHours; this.restAfterHours = rest.restAfterHours; this.restAdvisory = rest.restAdvisory;
     this.preferLastPatrol = data.preferLastPatrol === true;
   }
 
@@ -124,6 +140,7 @@ export class Mission {
       maxRank: this.maxRank,
       qualifications: this.qualifications,
       requireBreak: this.requireBreak,
+      restBeforeHours: this.restBeforeHours, restAfterHours: this.restAfterHours, restAdvisory: this.restAdvisory,
       preferLastPatrol: this.preferLastPatrol,
     };
   }
@@ -145,6 +162,7 @@ export class Mission {
       maxRank: this.maxRank,
       qualifications: this.qualifications,
       requireBreak: this.requireBreak,
+      restBeforeHours: this.restBeforeHours, restAfterHours: this.restAfterHours, restAdvisory: this.restAdvisory,
       preferLastPatrol: this.preferLastPatrol,
     };
   }
@@ -199,6 +217,7 @@ const missions = new Schema<MissionDocument>({
   maxRank: { type: String, required: true },
   qualifications: { type: [String], default: [] },
   requireBreak: { type: Boolean, default: true },
+  restBeforeHours: { type:Number,min:0,max:72 }, restAfterHours:{type:Number,min:0,max:72}, restAdvisory:{type:Boolean,default:false},
   preferLastPatrol: { type: Boolean, default: false },
 }, { collection: 'missions' });
 

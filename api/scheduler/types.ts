@@ -9,6 +9,7 @@ export type SchedulerInput = {
     jobs: SchedulerJob[]
     ranks: SchedulerRank[]
     doneAssignments: SchedulerAssignment[]
+    now?: number
   };
   
 export type TimeRange = {
@@ -48,6 +49,11 @@ export type SchedulerJob = {
   maxRank: string
   qualifications: string[]
   requireBreak: boolean
+  restBeforeHours?: number
+  restAfterHours?: number
+  restAdvisory?: boolean
+  plannedStartAt?: Date
+  plannedEndAt?: Date
   preferLastPatrol: boolean
 };
 
@@ -60,6 +66,7 @@ export type SchedulerAssignment = {
   startHour?: string
   endHour?: string
   timeline?: AssignmentTimeline
+  cancelled?: boolean
 };
 
 export type SchedulerRank = {
@@ -74,6 +81,7 @@ export type ScheduledAssignment = {
   slot: number
   done: false
   eligibilitySnapshot: EligibilitySnapshot
+  timeline: AssignmentTimeline
 };
 
 export type StoredJob = {
@@ -90,6 +98,11 @@ export type StoredJob = {
   maxRank: string
   qualifications?: string[]
   requireBreak?: boolean
+  restBeforeHours?: number
+  restAfterHours?: number
+  restAdvisory?: boolean
+  plannedStartAt?: Date
+  plannedEndAt?: Date
   preferLastPatrol?: boolean
   requiredMembers?: number
   minMembers?: number
@@ -118,6 +131,11 @@ export type StoredAssignment = {
   endHour?: string
   timestamp?: Date | string
   timeline?: AssignmentTimeline
+  originalTimeline?: AssignmentTimeline
+  cancelled?: boolean
+  locked?: boolean
+  actualStartAt?: Date
+  actualEndAt?: Date
 };
 
 export type EditContext = {

@@ -1,4 +1,3 @@
-import { HOURS_AFTER_ASSIGNMENT } from './constants.tsx';
 import type { Opening } from './opening.ts';
 import type { Member } from './member.ts';
 import type { TimeRange } from './types.ts';
@@ -19,7 +18,7 @@ export class Eligibility {
     if (!range || member.occupies(range) || !member.covers(range)) return false;
 
     // Day check
-    if (!member.inHorizon(opening.day)) return false;
+    if (!member.covers(range)) return false;
 
     // Rank check
     if (!this.rankAllows(member, opening.minRank, opening.maxRank)) return false;
@@ -28,7 +27,7 @@ export class Eligibility {
     if (!this.canPerform(member, opening.minRank, opening.maxRank, opening.qualifications)) return false;
 
     // Break-required shifts need HOURS_AFTER_ASSIGNMENT rest after they end
-    if (!disregardRest && !this.restAllows(member, range, opening.requireBreak)) return false;
+    if (!disregardRest && !this.restAllows(member,range,opening)) return false;
     return true;
   }
 
@@ -55,14 +54,9 @@ export class Eligibility {
   }
 
   // Rest after a previous break-required shift, and after this one if it requires a break
-  private restAllows(member: Member, range: TimeRange, requireBreak: boolean): boolean {
-    const { previous, nextStart } = member.nearestShift(range);
-
+  private restAllows(member: Member, range: TimeRange, opening: Opening): boolean {
     // Check rest for previous shift
-    if (previous?.requireBreak && range.start < previous.end + HOURS_AFTER_ASSIGNMENT) return false;
-
     // Check rest for next shift
-    if (requireBreak && nextStart !== null && nextStart < range.end + HOURS_AFTER_ASSIGNMENT) return false;
-    return true;
+    return member.restConflicts(range,opening.rest).length === 0;
   }
 }

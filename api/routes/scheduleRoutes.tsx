@@ -1,3 +1,5 @@
+import { liveEdit } from '../scheduler/liveOperations.ts';
+import type { MissionOccurrence } from '../scheduler/missionOccurrence.ts';
 import { Router, type Request, type Response } from 'express';
 import { Assignments, type AssignmentDocument } from '../db/assignments.ts';
 import { Jobs } from '../db/jobs.ts';
@@ -10,7 +12,7 @@ import { AVAILABLE_DISTANCE } from '../scheduler/constants.tsx';
 import { Member } from '../scheduler/member.ts';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
 import { Scheduler } from '../scheduler/scheduler.ts';
-import { makeAssignmentTimeline, timelineRange, clockRange } from '../scheduler/assignmentTimeline.ts';
+import { timelineRange, clockRange } from '../scheduler/assignmentTimeline.ts';
 import type { SchedulerAssignment, SchedulerJob, SchedulerUser } from '../scheduler/types.ts';
 import { RANKS, scheduledDays, type ScheduleData, type ScheduleSlot } from '../../shared/systemTypes.tsx';
 import { Users, type UserDocument } from '../db/users.ts';
@@ -47,6 +49,7 @@ const readSchedule = async (): Promise<ScheduleData> => {
   // Create the slots
   const slots: ScheduleSlot[] = assignments.map((assignment) => {
     const mission = missionMap.get(assignment.jobId);
+    const span = timelineRange(assignment.timeline) ?? (mission ? clockRange(storedDay(assignment),assignment.startHour || mission.startHour,assignment.endHour || mission.endHour) : null);
 
     return {
       id: String(assignment._id),
@@ -54,9 +57,13 @@ const readSchedule = async (): Promise<ScheduleData> => {
       day: storedDay(assignment),
       startHour: assignment.timeline?.startHour ?? (assignment.startHour || mission?.startHour || ''),
       endHour: assignment.timeline?.endHour ?? (assignment.endHour || mission?.endHour || ''),
-      occurrenceKey: assignment.timeline?.occurrenceKey,
-      plannedStartAt: assignment.timeline?.startAt.toISOString(),
-      plannedEndAt: assignment.timeline?.endAt.toISOString(),
+      occurrenceKey: assignment.timeline?.occurrenceKey ?? occurrenceKey(assignment.jobId,storedDay(assignment)),
+      fairnessJobId: assignment.timeline?.fairnessJobId ?? mission?.jobId,
+      cancelled: assignment.cancelled, locked: assignment.locked, overrideReason: assignment.overrideReason,
+      actualStartAt: assignment.actualStartAt?.toISOString(), actualEndAt: assignment.actualEndAt?.toISOString(),
+      originalStartAt:assignment.originalTimeline?.startAt.toISOString(),originalEndAt:assignment.originalTimeline?.endAt.toISOString(),
+      plannedStartAt: span ? new Date(span.start).toISOString() : undefined,
+      plannedEndAt: span ? new Date(span.end).toISOString() : undefined,
       jobId: assignment.jobId,
       memberId: assignment.memberId,
       memberName: nameMap.get(assignment.memberId) ?? assignment.memberId ?? null,
@@ -107,6 +114,7 @@ const toSchedulerJob = (mission: MissionLean): SchedulerJob => {
     maxRank: mission.maxRank,
     qualifications: mission.qualifications ?? [],
     requireBreak: mission.requireBreak !== false,
+    restBeforeHours:mission.restBeforeHours, restAfterHours:mission.restAfterHours, restAdvisory:mission.restAdvisory,
     preferLastPatrol: mission.preferLastPatrol === true,
   };
 }
@@ -142,6 +150,7 @@ const getDoneAssignments = (assignments: AssignmentDocument[]): SchedulerAssignm
         startHour: assignment.startHour,
         endHour: assignment.endHour,
         timeline: assignment.timeline,
+        cancelled: assignment.cancelled,
       });
     });
   }
@@ -206,7 +215,7 @@ router.post('/', async (_req: Request, res: Response) => {
 
     // Create the assignments
     const templates = new Map(missions.map(mission => [String(mission._id), mission]));
-    const storedOccurrences = new Map(occurrences.map(occurrence => [occurrence._id, occurrence]));
+    const storedOccurrences = new Map<string,MissionOccurrence>(occurrences.map(occurrence => [occurrence._id, occurrence]));
     for (const assignment of created) {
       const key = occurrenceKey(assignment.jobId, assignment.day);
       if (storedOccurrences.has(key)) continue;
@@ -227,12 +236,7 @@ router.post('/', async (_req: Request, res: Response) => {
       // Get the mission and the end time
       const occurrence = storedOccurrences.get(occurrenceKey(assignment.jobId, assignment.day));
       if (!occurrence) throw new Error('Missing occurrence for generated assignment');
-      const timeline = makeAssignmentTimeline({
-        missionId: occurrence.missionId, day: assignment.day, missionName: occurrence.name,
-        fairnessJobId: occurrence.fairnessJobId, startHour: occurrence.startHour,
-        endHour: occurrence.endHour, requireBreak: occurrence.requireBreak,
-      });
-
+      const timeline = assignment.timeline;
       const now = new Date();
       return {
         memberId: assignment.memberId,
@@ -240,7 +244,7 @@ router.post('/', async (_req: Request, res: Response) => {
         day: assignment.day,
         done: now.getTime() >= timeline.endAt.getTime(),
         timestamp: now,
-        timeline,
+        timeline, segmentKey:timeline.startAt.toISOString(), locked:false,
       };
     }));
 
@@ -268,7 +272,8 @@ router.delete('/', async (_req: Request, res: Response) => {
   const until = dayKeyToDate(days[days.length - 1]);
 
   try {
-    await Assignments.deleteMany({
+    await Assignments.updateMany({
+      locked: {$ne:true}, cancelled: {$ne:true},
       $or: [
         { day: { $in: days } },
         {
@@ -276,7 +281,8 @@ router.delete('/', async (_req: Request, res: Response) => {
           $or: [{ day: { $exists: false } }, { day: null }, { day: '' }],
         },
       ],
-    });
+      'timeline.startAt': {$gt:new Date()},
+    }, {$set:{cancelled:true}});
 
     const schedule = await readSchedule();
     res.status(200).json(schedule);
@@ -309,7 +315,7 @@ router.get('/available', async (_req: Request, res: Response) => {
     // Members with an assignment overlapping the window
     const busy = new Set<string>();
     for (const assignment of assignments) {
-      if (!assignment.memberId) continue;
+      if (!assignment.memberId || assignment.cancelled) continue;
       const mission = missionById.get(assignment.jobId);
       const span = timelineRange(assignment.timeline) ?? (mission ? clockRange(
         storedDay(assignment), assignment.startHour || mission.startHour, assignment.endHour || mission.endHour,
@@ -346,35 +352,38 @@ router.get('/available', async (_req: Request, res: Response) => {
 router.get('/fairness', async (_req: Request, res: Response) => {
   try {
     // Get the users, jobs and assignments (fairness counts)
-    const [users, jobs, counts] = await Promise.all([
-      Users.find().select({ name: 1 }).lean(),
-      Jobs.find().select({ name: 1 }).lean(),
-      Assignments.fairnessCounts(),
-    ]);
-
-    // Create the columns
-    const columns = jobs
-      .map((job) => ({ id: String(job._id), name: job.name }))
-      .sort((left, right) => left.name.localeCompare(right.name, 'he') || left.id.localeCompare(right.id));
-
-    // Create the count by map
-    const countBy = new Map(
-      counts.map((item) => [`${item.memberId}\0${String(item.jobId)}`, item.count]),
-    );
-
-    // Create the rows. Assignments store the person's name in memberId.
-    const rows = users
-      .map((user) => ({
-        name: user.name,
-        counts: columns.map((job) => countBy.get(`${user.name}\0${job.id}`) ?? 0),
-      }))
-      .sort((left, right) => left.name.localeCompare(right.name, 'he'));
-
+    const [users,jobs,schedule] = await Promise.all([Users.find().select({name:1}).lean(), Jobs.find().select({name:1}).lean(),readSchedule()]);
+    const columns=jobs.map(job=>({id:String(job._id),name:job.name})).sort((a,b)=>a.name.localeCompare(b.name,'he'));
+    const metrics=new Map<string,{occurrences:Set<string>;hours:number;confirmed:number}>();
+    for(const slot of schedule.slots){
+      if(slot.cancelled||!slot.memberId||!slot.fairnessJobId)continue;
+      const key=slot.memberId+'\0'+slot.fairnessJobId;
+      const m=metrics.get(key)??{occurrences:new Set<string>(),hours:0,confirmed:0};
+      m.occurrences.add(slot.occurrenceKey??slot.id??'');
+      const hours=(a?:string,b?:string)=>a&&b?Math.max(0,(Date.parse(b)-Date.parse(a))/3600000):0;
+      m.hours+=hours(slot.plannedStartAt,slot.plannedEndAt);
+      m.confirmed+=hours(slot.actualStartAt,slot.actualEndAt);
+      metrics.set(key,m);
+    }
+    const rows=users.map(user=>{
+      const values=columns.map(job=>metrics.get(user.name+'\0'+job.id));
+      return {name:user.name,counts:values.map(v=>v?.occurrences.size??0),hours:values.map(v=>v?.hours??0),confirmedHours:values.map(v=>v?.confirmed??0)};
+    }).sort((a,b)=>a.name.localeCompare(b.name,'he'));
     res.json({ jobs: columns, rows });
   } catch (error) {
     console.error(error);
     sendError(res, 500, 'fairness_failed', 'טעינת טבלת הצדק נכשלה');
   }
+});
+
+// All live edits are atomic and return the updated schedule.
+router.post('/live', async (req: Request,res:Response)=>{
+  try {
+    if(!req.body || !['add','finish','cancel','replace','lock','occurrence'].includes(req.body.action))
+      return sendError(res,400,'invalid','פעולה לא מוכרת');
+    await liveEdit(req.body);
+    res.json(await readSchedule());
+  } catch(error){sendAssignmentError(res,error,'העדכון נכשל; לא נשמר שינוי');}
 });
 
 // Create a new assignment
@@ -391,8 +400,7 @@ router.post('/assignment/:id', async (req: Request, res: Response) => {
     if (!day) return sendError(res, 400, 'bad_day', 'היום אינו תקין');
     if (!memberId) return sendError(res, 400, 'user_missing', 'המשתמש לא נמצא');
 
-    // Create the assignment
-    await AssignmentManager.insert({ jobId: missionId, day: dayKey, memberId });
+    await liveEdit({action:'add',missionId,day:dayKey,memberId,effectiveAt:new Date().toISOString()});
 
     // Return the schedule
     const schedule = await readSchedule();
@@ -415,13 +423,7 @@ router.patch('/assignment/:id', async (req: Request, res: Response) => {
     if (!assignmentId.match(/^[a-fA-F0-9]{24}$/)) return sendError(res, 404, 'assignment_missing', 'השיבוץ לא נמצא');
     if (!memberId && !startHour && !endHour) return sendError(res, 400, 'user_missing', 'המשתמש לא נמצא');
 
-    if (memberId) await AssignmentManager.change(assignmentId, memberId);
-    if (startHour || endHour) await AssignmentManager.retime(assignmentId, startHour, endHour);
-
-    // Return the schedule
-    const schedule = await readSchedule();
-
-    res.json(schedule);
+    return sendError(res,409,'live_edit_required','יש לבצע שינוי דרך ניהול בזמן אמת');
   } catch (error) {
     console.error(error);
     sendAssignmentError(res, error, 'שינוי השיבוץ נכשל');
@@ -440,7 +442,7 @@ router.delete('/assignment/:id', async (req: Request, res: Response) => {
     // AssignmentManager validates the assignment and protects already-started work.
 
     // Delete the assignment
-    await AssignmentManager.remove(assignmentId);
+    await liveEdit({action:'cancel',id:assignmentId,effectiveAt:new Date().toISOString()});
 
     // Return the schedule
     const schedule = await readSchedule();

@@ -2,6 +2,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import 'dotenv/config';
 
+// Keep local calendar calculations aligned with the unit's time zone.
+process.env.TZ = process.env.TZ || 'Asia/Jerusalem';
+
 const CONFIG = {
   port: parseInt(process.env.PORT ?? '3000'),
   clientDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../app/dist'),

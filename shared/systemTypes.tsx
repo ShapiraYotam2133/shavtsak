@@ -200,6 +200,11 @@ export type MissionRecord = {
     maxRank: string
     qualifications: string[]
     requireBreak: boolean
+    plannedStartAt?: string
+    plannedEndAt?: string
+    restBeforeHours?: number
+    restAfterHours?: number
+    restAdvisory?: boolean
     preferLastPatrol: boolean
 }
 
@@ -253,6 +258,14 @@ export type ScheduleSlot = {
     occurrenceKey?: string
     plannedStartAt?: string
     plannedEndAt?: string
+    originalStartAt?: string
+    originalEndAt?: string
+    actualStartAt?: string
+    actualEndAt?: string
+    fairnessJobId?: string
+    cancelled?: boolean
+    locked?: boolean
+    overrideReason?: string
     jobId?: string
     memberId?: string
     memberName: string | null
@@ -288,6 +301,8 @@ export type FairnessTable = {
     rows: {
         name: string
         counts: number[]
+        hours?: number[]
+        confirmedHours?: number[]
     }[]
 }
 
@@ -308,6 +323,9 @@ export type MissionOccurrenceRecord = {
     preferLastPatrol: boolean
     plannedStartAt: string
     plannedEndAt: string
+    restBeforeHours?: number
+    restAfterHours?: number
+    restAdvisory?: boolean
 }
 
 // Shared schedule

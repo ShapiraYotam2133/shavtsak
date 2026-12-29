@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { faCalendarPlus, faCalendarXmark, faCheck, faChevronLeft, faChevronRight, faDownload, faFileExport, faPen, faPlus, faTrash, faUsers } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 
@@ -6,11 +6,12 @@ import { listJobs } from '../../services/jobService.tsx'
 import { changeAssignment, createAssignment, deleteAssignment, deleteSchedule, getSchedule, listBlockedAssignments, retimeAssignment, runSchedule, getAvailableMembers, type AvailableMember } from '../../services/scheduleService.tsx'
 import { listUsers } from '../../services/userService.tsx'
 import { exportAssignmentsExcel } from '@shared/excelFuncs.ts'
-import { scheduledDays, WEEKDAY_LABELS, type DirectoryUser, type MissionRecord, type ScheduleSlot } from '@shared/systemTypes.tsx'
+import { scheduledDays, WEEKDAY_LABELS, type DirectoryUser, type MissionRecord, type MissionOccurrenceRecord, type ScheduleData, type Weekday, type ScheduleSlot } from '@shared/systemTypes.tsx'
 import { useBarActions, type BarAction } from './ActionBar.tsx'
 import { Loader } from './Loader.tsx'
 import { PopupComponent } from './PopupComponent.tsx'
 import { TimeSwipe } from './TimeSwipe.tsx'
+import { LiveAssignmentEditor } from './LiveAssignmentEditor.tsx'
 import { SearchBar } from './SearchBar.tsx'
 
 const WINDOW_DAYS = 2
@@ -80,6 +81,7 @@ function dayLabel(day: string, today: string): string {
 }
 
 function barKeyFor(mission: MissionRecord, day: string): string {
+  if(mission.plannedStartAt) return `${mission.id}-${mission.startDate}`
   if (scheduledDays(mission).includes(day)) return `${mission.id}-${day}`
   return `${mission.id}-${shiftDate(day, -1)}`
 }
@@ -93,23 +95,8 @@ type MissionBar = {
   lane: number
 }
 
-function barHours(mission: MissionRecord, day: string, slots: ScheduleSlot[]): { startHour: string, endHour: string }[] {
-  const filled = missionSlots(mission, day, slots).filter((slot) => slot.memberId || slot.memberName)
-  const ranges: { startHour: string, endHour: string }[] = []
-  const seen = new Set<string>()
-  for (const slot of filled) {
-    const startHour = slot.startHour || mission.startHour
-    const endHour = slot.endHour || mission.endHour
-    const key = `${startHour}|${endHour}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    ranges.push({ startHour, endHour })
-  }
-  const missionKey = `${mission.startHour}|${mission.endHour}`
-  if (ranges.length === 0 || (filled.length < mission.maxMembers && !seen.has(missionKey))) {
-    ranges.push({ startHour: mission.startHour, endHour: mission.endHour })
-  }
-  return ranges
+function barHours(mission: MissionRecord): { startHour:string,endHour:string }[] {
+  return [{startHour:mission.startHour,endHour:mission.endHour}]
 }
 
 function clockLabel(mission: MissionRecord, assigned: ScheduleSlot[]): string {
@@ -120,13 +107,20 @@ function clockLabel(mission: MissionRecord, assigned: ScheduleSlot[]): string {
   return `${mission.startHour}–${mission.endHour}`
 }
 
-function missionBars(missions: MissionRecord[], windowStart: string, slots: ScheduleSlot[]): MissionBar[] {
+function missionBars(missions: MissionRecord[], windowStart: string): MissionBar[] {
   const raw: Omit<MissionBar, 'lane'>[] = []
   for (const mission of missions) {
     for (const day of scheduledDays(mission)) {
       const offset = dayDistance(day, windowStart)
+      if(mission.plannedStartAt&&mission.plannedEndAt){
+        const a=new Date(mission.plannedStartAt),b=new Date(mission.plannedEndAt)
+        const start=Math.max(0,dayDistance(dateKey(a),windowStart)*DAY_MINUTES+a.getHours()*60+a.getMinutes())
+        const end=Math.min(WINDOW_MINUTES,dayDistance(dateKey(b),windowStart)*DAY_MINUTES+b.getHours()*60+b.getMinutes())
+        if(end>start)raw.push({key:barKeyFor(mission,day),mission,day,start,end})
+        continue
+      }
       if (offset < -1 || offset >= WINDOW_DAYS) continue
-      for (const hours of barHours(mission, day, slots)) {
+      for (const hours of barHours(mission)) {
         const startClock = clockMinutes(hours.startHour)
         const endClock = clockMinutes(hours.endHour)
         if (offset === -1 && endClock > startClock) continue
@@ -158,6 +152,10 @@ function missionsOnDay(day: string, missions: MissionRecord[]): MissionRecord[] 
   const previous = shiftDate(day, -1)
   return missions
     .filter((mission) => {
+      if(mission.plannedStartAt&&mission.plannedEndAt){
+        const start=new Date(day+'T00:00:00'),end=new Date(start);end.setDate(end.getDate()+1)
+        return new Date(mission.plannedStartAt)<end&&new Date(mission.plannedEndAt)>start
+      }
       const days = scheduledDays(mission)
       if (days.includes(day)) return true
       const start = clockMinutes(mission.startHour)
@@ -197,8 +195,8 @@ function slotKey(slot: ScheduleSlot): string {
 }
 
 function missionSlots(mission: MissionRecord, day: string, slots: ScheduleSlot[]): ScheduleSlot[] {
-  const startDay = scheduledDays(mission).includes(day) ? day : shiftDate(day, -1)
-  return slots.filter((slot) => slot.day === startDay && (slot.jobId === mission.id || slot.jobName === mission.name))
+  const startDay = mission.plannedStartAt ? mission.startDate : scheduledDays(mission).includes(day) ? day : shiftDate(day, -1)
+  return slots.filter((slot) => slot.day === startDay && (slot.jobId === mission.id || (!slot.jobId && slot.jobName === mission.name)))
 }
 
 function hasAssignment(assigned: ScheduleSlot[]): boolean {
@@ -211,7 +209,7 @@ function missionTone(filled: boolean, selected: boolean): string {
 }
 
 function missionStartDay(mission: MissionRecord, day: string): string {
-  return scheduledDays(mission).includes(day) ? day : shiftDate(day, -1)
+  return mission.plannedStartAt ? mission.startDate : scheduledDays(mission).includes(day) ? day : shiftDate(day, -1)
 }
 
 function choiceClass(selected: boolean): string {
@@ -360,13 +358,20 @@ export function Assignments() {
   const [slots, setSlots] = useState<ScheduleSlot[] | null>(null)
   const [people, setPeople] = useState<DirectoryUser[]>([])
   const [blockedNames, setBlockedNames] = useState<string[]>([])
-  const [jobs, setJobs] = useState<MissionRecord[]>([])
+  const [templates, setJobs] = useState<MissionRecord[]>([])
+  const [occurrences,setOccurrences]=useState<MissionOccurrenceRecord[]>([])
+  const jobs=useMemo(()=>{
+    const keys=new Set(occurrences.map(o=>o.missionId+'|'+o.day));
+    const untouched=templates.flatMap(m=>scheduledDays(m).filter(day=>!keys.has(m.id+'|'+day)).map(day=>({...m,startDate:day,endDate:day,weekdays:[new Date(day+'T12:00:00').getDay() as Weekday]})));
+    return [...untouched,...occurrences.map(o=>({...o,id:o.missionId,jobId:o.fairnessJobId,startDate:o.day,endDate:o.day,weekdays:[new Date(o.day+'T12:00:00').getDay() as Weekday]}))];
+  },[templates,occurrences])
   const [now, setNow] = useState(() => new Date())
   const [windowOffset, setWindowOffset] = useState(0)
   const [selectedDay, setSelectedDay] = useState(() => dateKey(startOfToday()))
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null)
-  const [editor, setEditor] = useState<'insert' | 'change' | 'delete' | 'available' | null>(null)
+  const [editor, setEditor] = useState<'insert' | 'change' | 'delete' | 'available' | 'live' | 'liveSelect' | null>(null)
+  const [liveAction,setLiveAction]=useState<'add'|'replace'|'cancel'>('add')
   const [pickedJob, setPickedJob] = useState('')
   const [pickedUsers, setPickedUsers] = useState<string[]>([])
   const [startHour, setStartHour] = useState('08:00')
@@ -382,7 +387,7 @@ export function Assignments() {
   const todayKey = dateKey(today)
   const windowStart = shiftDate(todayKey, windowOffset)
   const windowDays = [0, 1].map((offset) => shiftDate(windowStart, offset))
-  const bars = missionBars(jobs, windowStart, slots ?? [])
+  const bars = missionBars(jobs, windowStart)
   const laneCount = bars.reduce((count, bar) => Math.max(count, bar.lane + 1), 0)
   const nowMinutes = dayDistance(dateKey(now), windowStart) * DAY_MINUTES + now.getHours() * 60 + now.getMinutes()
   const nowInWindow = nowMinutes >= 0 && nowMinutes <= WINDOW_MINUTES
@@ -391,7 +396,8 @@ export function Assignments() {
     let active = true
     void getSchedule().then((schedule) => {
       if (!active) return
-      setSlots(schedule?.slots ?? [])
+      setSlots((schedule?.slots ?? []).filter(slot=>!slot.cancelled))
+      setOccurrences(schedule?.occurrences ?? [])
     }).catch(() => {
       if (!active) return
       setSlots([])
@@ -493,8 +499,9 @@ export function Assignments() {
     const next = selectedSlot === key ? null : key
     setSelectedSlot(next)
   }
-  const applySchedule = (schedule: { slots: ScheduleSlot[] } | null) => {
-    const next = schedule?.slots ?? []
+  const applySchedule = (schedule: ScheduleData | null) => {
+    const next = (schedule?.slots ?? []).filter(slot=>!slot.cancelled)
+    setOccurrences(schedule?.occurrences ?? [])
     setSlots(next)
     setSelectedSlot(null)
     setAvailableMembers([])
@@ -665,7 +672,8 @@ export function Assignments() {
       try {
         const schedule = await getSchedule()
         exportAssignmentsExcel(schedule?.slots ?? [])
-        setSlots(schedule?.slots ?? [])
+        setSlots((schedule?.slots ?? []).filter(slot=>!slot.cancelled))
+      setOccurrences(schedule?.occurrences ?? [])
         setExportPhase('done')
         if (exportTimer.current !== null) window.clearTimeout(exportTimer.current)
         exportTimer.current = window.setTimeout(() => {
@@ -705,7 +713,7 @@ export function Assignments() {
         setPickedJob(selectedMission?.mission.id ?? '')
         setPickedUsers([])
         setNotice(null)
-        setEditor('insert')
+        setLiveAction('add');setEditor(selectedMission?'live':'liveSelect')
       },
     },
     {
@@ -724,7 +732,7 @@ export function Assignments() {
         setStartHour(current?.startHour || selectedMission.mission.startHour)
         setEndHour(current?.endHour || selectedMission.mission.endHour)
         setNotice(null)
-        setEditor('change')
+        setLiveAction('replace');setEditor('live')
       },
     },
     {
@@ -738,7 +746,7 @@ export function Assignments() {
         if (!selectedMission) return
         setDeleteStep(0)
         setNotice(null)
-        setEditor('delete')
+        setLiveAction('cancel');setEditor('live')
       },
     },
     {
@@ -907,7 +915,7 @@ export function Assignments() {
           const assigned = missionSlots(mission, selectedDay, slots ?? [])
           const filled = hasAssignment(assigned)
           return (
-            <div key={mission.id} className="flex flex-col gap-px">
+            <div key={key} className="flex flex-col gap-px">
               <button
                 type="button"
                 aria-expanded={open}
@@ -957,7 +965,7 @@ export function Assignments() {
                         onClick={() => chooseSlot(slotKey(slot))}
                         className={`rounded-full px-1.5 py-0.5 ${selectedSlot === slotKey(slot) ? 'bg-emerald-600 text-white' : 'bg-stone-100 text-stone-600'}`}
                       >
-                        {slot.memberName || 'ללא משתמש'}
+                        {slot.memberName || 'ללא משתמש'} {slot.startHour}–{slot.endHour}{slot.locked?' 🔒':''}{slot.actualEndAt?' ✓':''}{slot.overrideReason?' ⚠':''}
                       </button>
                     ))}
                   </div>
@@ -968,6 +976,19 @@ export function Assignments() {
         })}
       </aside>
 
+      {editor === 'liveSelect' && (
+        <PopupComponent title="בחירת משימה" onClose={closeEditor}>
+          <div className="flex flex-col gap-2">{dayMissions.map(mission=>(
+            <button key={barKeyFor(mission,selectedDay)} className="rounded-xl border p-2" onClick={()=>{setExpandedKey(barKeyFor(mission,selectedDay));setEditor('live')}}>{mission.name} · {mission.startHour}–{mission.endHour}</button>
+          ))}{dayMissions.length===0&&<p>אין משימות ביום זה. ניתן ליצור משימה בניהול משימות.</p>}</div>
+        </PopupComponent>
+      )}
+      {editor === 'live' && selectedMission && (
+        <LiveAssignmentEditor mission={selectedMission.mission} day={selectedMission.day}
+          occurrence={occurrences.find(o=>o.missionId===selectedMission.mission.id&&o.day===selectedMission.day)}
+          slots={missionAssignments} people={people} selectedId={chosen?.id} initialAction={liveAction}
+          onClose={closeEditor} onSaved={(schedule)=>{applySchedule(schedule);setNotice({text:'השינוי נשמר',tone:'ok'})}} />
+      )}
       {editor === 'available' && (
         <PopupComponent title="מי פנוי?" onClose={closeEditor}>
           <div dir="rtl" className="flex flex-col gap-4">
@@ -1058,7 +1079,7 @@ export function Assignments() {
                     }}
                     className={choiceClass(slotKey(slot) === (chosen ? slotKey(chosen) : ''))}
                   >
-                    {slot.memberName || 'ללא משתמש'}
+                    {slot.memberName || 'ללא משתמש'} {slot.startHour}–{slot.endHour}{slot.locked?' 🔒':''}{slot.actualEndAt?' ✓':''}{slot.overrideReason?' ⚠':''}
                     <span className="mt-1 block text-xs" dir="ltr">{slot.startHour}–{slot.endHour}</span>
                   </button>
                 ))}
@@ -1099,7 +1120,7 @@ export function Assignments() {
                     onClick={() => setSelectedSlot(slotKey(slot))}
                     className={choiceClass(false)}
                   >
-                    {slot.memberName || 'ללא משתמש'}
+                    {slot.memberName || 'ללא משתמש'} {slot.startHour}–{slot.endHour}{slot.locked?' 🔒':''}{slot.actualEndAt?' ✓':''}{slot.overrideReason?' ⚠':''}
                   </button>
                 ))}
               </ChoiceList>

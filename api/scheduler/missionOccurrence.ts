@@ -1,3 +1,4 @@
+import { restRules } from './livePlanning.ts';
 import { makeAssignmentTimeline } from './assignmentTimeline.ts';
 import type { SchedulerJob, StoredJob } from './types.ts';
 
@@ -15,6 +16,10 @@ export type MissionOccurrence = {
   maxRank: string
   qualifications: string[]
   requireBreak: boolean
+  restBeforeHours?: number
+  restAfterHours?: number
+  restAdvisory?: boolean
+  revisions?: { at:Date; previousStartAt:Date; previousEndAt:Date; minMembers:number; maxMembers:number }[]
   preferLastPatrol: boolean
   plannedStartAt: Date
   plannedEndAt: Date
@@ -33,13 +38,15 @@ export function createOccurrence(job: StoredJob, day: string): MissionOccurrence
   const timeline = makeAssignmentTimeline({
     missionId, day, missionName: job.name, fairnessJobId: job.jobId ?? missionId,
     startHour: job.startHour, endHour: job.endHour, requireBreak: job.requireBreak !== false,
+    restBeforeHours:job.restBeforeHours, restAfterHours:job.restAfterHours, restAdvisory:job.restAdvisory,
   });
   return {
     _id: occurrenceKey(missionId, day), missionId, day, name: job.name,
     fairnessJobId: timeline.fairnessJobId, startHour: timeline.startHour, endHour: timeline.endHour,
     minMembers, maxMembers, minRank: job.minRank, maxRank: job.maxRank,
     qualifications: [...(job.qualifications ?? [])], requireBreak: timeline.requireBreak,
-    preferLastPatrol: job.preferLastPatrol === true, plannedStartAt: timeline.startAt, plannedEndAt: timeline.endAt,
+    ...restRules(job),
+    preferLastPatrol: job.preferLastPatrol === true, plannedStartAt: job.plannedStartAt ?? timeline.startAt, plannedEndAt: job.plannedEndAt ?? timeline.endAt,
   };
 }
 
@@ -50,6 +57,8 @@ export function storedJobForOccurrence(occurrence: MissionOccurrence): StoredJob
     minMembers: occurrence.minMembers, maxMembers: occurrence.maxMembers,
     minRank: occurrence.minRank, maxRank: occurrence.maxRank,
     qualifications: [...occurrence.qualifications], requireBreak: occurrence.requireBreak,
+    restBeforeHours:occurrence.restBeforeHours, restAfterHours:occurrence.restAfterHours, restAdvisory:occurrence.restAdvisory,
+    plannedStartAt:occurrence.plannedStartAt, plannedEndAt:occurrence.plannedEndAt,
     preferLastPatrol: occurrence.preferLastPatrol,
   };
 }
@@ -61,6 +70,8 @@ export function occurrenceSchedulerJob(occurrence: MissionOccurrence): Scheduler
     startHour: occurrence.startHour, endHour: occurrence.endHour,
     minRank: occurrence.minRank, maxRank: occurrence.maxRank,
     qualifications: [...occurrence.qualifications], requireBreak: occurrence.requireBreak,
+    restBeforeHours:occurrence.restBeforeHours, restAfterHours:occurrence.restAfterHours, restAdvisory:occurrence.restAdvisory,
+    plannedStartAt:occurrence.plannedStartAt, plannedEndAt:occurrence.plannedEndAt,
     preferLastPatrol: occurrence.preferLastPatrol,
   };
 }

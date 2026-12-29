@@ -142,11 +142,12 @@ router.delete('/:name', async (req, res) => {
     if (name === '') return sendError(res, 404, 'user_missing', 'המשתמש אינו קיים');
 
     // Delete the user
+    if(await Assignments.exists({memberId:name})) return sendError(res,409,'history_protected','לא ניתן למחוק משתמש שיש לו היסטוריית שיבוצים');
     const removedUser = await Users.findOneAndDelete({ name }).lean();
     if (!removedUser) return sendError(res, 404, 'user_missing', 'המשתמש אינו קיים');
 
     // Delete the assignments associated with the user
-    await Assignments.deleteMany({ memberId: name });
+
 
     res.status(204).end();
   } catch (error) {
