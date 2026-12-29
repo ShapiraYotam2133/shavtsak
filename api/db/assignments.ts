@@ -1,4 +1,5 @@
 import { Schema, model, type Model } from 'mongoose';
+import type { AssignmentTimeline } from '../scheduler/assignmentTimeline.ts';
 
 // Assignment doc type
 export type AssignmentDocument = {
@@ -9,6 +10,7 @@ export type AssignmentDocument = {
   endHour?: string
   done: boolean
   timestamp: Date
+  timeline?: AssignmentTimeline
 };
 
 export type FairnessCount = {
@@ -21,6 +23,17 @@ type AssignmentModel = Model<AssignmentDocument> & {
   fairnessCounts(): Promise<FairnessCount[]>
 };
 
+const timelineSchema = new Schema<AssignmentTimeline>({
+  occurrenceKey: { type: String, required: true },
+  missionName: { type: String, required: true },
+  fairnessJobId: { type: String, required: true },
+  startHour: { type: String, required: true },
+  endHour: { type: String, required: true },
+  startAt: { type: Date, required: true },
+  endAt: { type: Date, required: true },
+  requireBreak: { type: Boolean, required: true },
+}, { _id: false });
+
 const assignments = new Schema<AssignmentDocument, AssignmentModel>({
   memberId: { type: String, required: true },
   jobId: { type: String, required: true },
@@ -29,6 +42,7 @@ const assignments = new Schema<AssignmentDocument, AssignmentModel>({
   endHour: { type: String },
   done: { type: Boolean, required: true, default: false },
   timestamp: { type: Date, required: true, default: Date.now },
+  timeline: { type: timelineSchema, default: undefined },
 }, { collection: 'assignments' });
 
 // Indexes
@@ -50,10 +64,12 @@ assignments.statics.fairnessCounts = function fairnessCounts(): Promise<Fairness
         as: 'mission',
       },
     },
-    { $unwind: '$mission' },
+    { $unwind: { path: '$mission', preserveNullAndEmptyArrays: true } },
+    { $set: { fairnessJob: { $ifNull: ['$timeline.fairnessJobId', '$mission.jobId'] } } },
+    { $match: { fairnessJob: { $exists: true, $ne: null } } },
     {
       $group: {
-        _id: { memberId: '$memberId', jobId: '$mission.jobId' },
+        _id: { memberId: '$memberId', jobId: '$fairnessJob' },
         count: { $sum: 1 },
       },
     },

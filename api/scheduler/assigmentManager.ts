@@ -7,6 +7,7 @@ import { rankLevels } from '../globals.ts';
 import { Eligibility } from './eligibility.ts';
 import { Member } from './member.ts';
 import { Opening } from './opening.ts';
+import { makeAssignmentTimeline, timelineRange } from './assignmentTimeline.ts';
 import type { EditContext, SchedulerRank, StoredAssignment, StoredJob, StoredUser } from './types.ts';
 
 // Assignment edit error class
@@ -50,6 +51,7 @@ export class AssignmentManager {
       day: input.day,
       done: range !== null && Date.now() >= range.end,
       timestamp: AssignmentManager.dayStamp(input.day),
+      timeline: AssignmentManager.timelineFor(opening),
     });
   }
 
@@ -71,7 +73,7 @@ export class AssignmentManager {
       throw new AssignmentEditError(409, 'already_assigned', 'המשתמש כבר משובץ למשימה זו');
     }
     AssignmentManager.creditOthers(member, context, id);
-    const opening = AssignmentManager.openingFor(job, day, 0);
+    const opening = AssignmentManager.openingFor(job, day, 0, AssignmentManager.storedHours(current));
     AssignmentManager.assertEligible(member, opening, context);
     const range = opening.range();
     await Assignments.updateOne({ _id: current._id }, {
@@ -80,6 +82,7 @@ export class AssignmentManager {
         day,
         done: range !== null && Date.now() >= range.end,
         timestamp: AssignmentManager.dayStamp(day),
+        timeline: current.timeline ?? AssignmentManager.timelineFor(opening),
       },
     });
   }
@@ -106,11 +109,12 @@ export class AssignmentManager {
     AssignmentManager.assertEligible(member, opening, context);
     const range = opening.range();
     const done = range !== null && Date.now() >= range.end;
+    const timeline = AssignmentManager.timelineFor(opening, current.timeline);
     if (same) {
-      await Assignments.updateOne({ _id: current._id }, { $unset: { startHour: '', endHour: '' }, $set: { done } });
+      await Assignments.updateOne({ _id: current._id }, { $unset: { startHour: '', endHour: '' }, $set: { done, timeline } });
       return;
     }
-    await Assignments.updateOne({ _id: current._id }, { $set: { startHour, endHour, done } });
+    await Assignments.updateOne({ _id: current._id }, { $set: { startHour, endHour, done, timeline } });
   }
 
   // Names that add or change would reject for this seat
@@ -119,9 +123,10 @@ export class AssignmentManager {
     let jobId = input.jobId;
     let day = input.day;
     const assignmentId = input.assignmentId;
+    const referenced = assignmentId ? context.assignments.find((item) => String(item._id) === assignmentId) : undefined;
     const roster = Boolean(input.roster) && !assignmentId;
     if (assignmentId) {
-      const current = context.assignments.find((item) => String(item._id) === assignmentId);
+      const current = referenced;
       if (!current) throw new AssignmentEditError(404, 'assignment_missing', 'השיבוץ לא נמצא');
       jobId = current.jobId;
       day = AssignmentManager.assignmentDay(current);
@@ -143,7 +148,7 @@ export class AssignmentManager {
         continue;
       }
       AssignmentManager.creditOthers(member, context, assignmentId, roster ? { jobId, day } : undefined);
-      const opening = AssignmentManager.openingFor(job, day, 0);
+      const opening = AssignmentManager.openingFor(job, day, 0, referenced ? AssignmentManager.storedHours(referenced) : undefined);
       try {
         AssignmentManager.assertEligible(member, opening, context);
       } catch {
@@ -213,8 +218,19 @@ export class AssignmentManager {
     );
   }
 
+  private static timelineFor(opening: Opening, previous?: StoredAssignment['timeline']) {
+    return makeAssignmentTimeline({
+      missionId: opening.jobId, day: opening.day,
+      missionName: previous?.missionName ?? opening.jobName,
+      fairnessJobId: previous?.fairnessJobId ?? opening.fairnessJobId,
+      startHour: opening.startHour, endHour: opening.endHour,
+      requireBreak: previous?.requireBreak ?? opening.requireBreak,
+    });
+  }
+
   // Hours stored on an assignment, when both are set
   private static storedHours(assignment: StoredAssignment): { startHour: string, endHour: string } | undefined {
+    if (assignment.timeline) return { startHour: assignment.timeline.startHour, endHour: assignment.timeline.endHour };
     if (!assignment.startHour || !assignment.endHour) return undefined;
     return { startHour: assignment.startHour, endHour: assignment.endHour };
   }
@@ -229,6 +245,10 @@ export class AssignmentManager {
     for (const assignment of context.assignments) {
       if (assignment.memberId !== member.name || String(assignment._id) === skipId) continue;
       if (skipMission && assignment.jobId === skipMission.jobId && AssignmentManager.assignmentDay(assignment) === skipMission.day) continue;
+      if (assignment.timeline) {
+        member.credit(assignment.timeline.fairnessJobId, timelineRange(assignment.timeline), assignment.timeline.requireBreak);
+        continue;
+      }
       const job = context.jobs.find((item) => String(item._id) === assignment.jobId);
       if (!job) continue;
       const day = AssignmentManager.assignmentDay(assignment);

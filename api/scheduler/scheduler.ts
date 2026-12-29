@@ -4,6 +4,7 @@ import { Eligibility } from './eligibility.ts';
 import { Fairness } from './fairness.ts';
 import { Member } from './member.ts';
 import { Opening } from './opening.ts';
+import { timelineRange } from './assignmentTimeline.ts';
 import type {
   ScheduledAssignment, SchedulerAssignment, SchedulerInput, SchedulerJob,
 } from './types.ts';
@@ -96,7 +97,7 @@ export class Scheduler {
       const member = memberByName.get(assignment.memberId);
       const job = jobs.find((item) => item.id === assignment.jobId);
       if (!member || !job) continue;
-      const range = new Opening(
+      const range = timelineRange(assignment.timeline) ?? new Opening(
         job.id, job.name, assignment.day, assignment.slot,
         assignment.startHour || job.startHour,
         assignment.endHour || job.endHour,
@@ -414,6 +415,10 @@ export class Scheduler {
       const member = memberById.get(assignment.memberId);
       if (!member) continue;
 
+      if (assignment.timeline) {
+        member.credit(assignment.timeline.fairnessJobId, timelineRange(assignment.timeline), assignment.timeline.requireBreak);
+        continue;
+      }
       // Get the job
       const job = jobs.find((item) => item.id === assignment.jobId);
       if (!job) continue;

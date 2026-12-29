@@ -189,3 +189,7 @@ There is no signed-in user, so nothing gates the shell on a session. Choosing a 
 ## Out of scope
 
 One unit. No login and no second user type. No personal home and no "my assignment" view. No payroll, no attendance, and no real-time updates. No weapons, operational orders, or a native app. No second set of eligibility rules in the UI.
+
+## Assignment timeline (development increment)
+
+New assignments store a `timeline` snapshot containing a deterministic mission/day occurrence key, mission name, fairness category, planned clocks and full start/end instants, and the applicable rest flag. These are planned times, not evidence of actual attendance. The scheduler and schedule reads prefer the snapshot; older rows still resolve their hours and category from the mission. An explicit assignment retime changes the planned snapshot. Local-calendar interpretation follows the server's configured timezone. The separate occurrence collection, historical backfill, actual-work intervals, edit/cancellation history and lock enforcement are subsequent increments; existing delete operations are not yet history-safe.

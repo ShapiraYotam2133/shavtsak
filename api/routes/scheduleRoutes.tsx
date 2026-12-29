@@ -2,12 +2,13 @@ import { Router, type Request, type Response } from 'express';
 import { Assignments, type AssignmentDocument } from '../db/assignments.ts';
 import { Jobs } from '../db/jobs.ts';
 import { memberCounts, Missions, type MissionLean } from '../db/missions.ts';
-import { dayTimeToMiliseconds, MILLISECONDS_IN_AN_HOUR, sendError } from '../globals.ts';
+import { MILLISECONDS_IN_AN_HOUR, sendError } from '../globals.ts';
 import { AssignmentEditError, AssignmentManager } from '../scheduler/assigmentManager.ts';
 import { AVAILABLE_DISTANCE } from '../scheduler/constants.tsx';
 import { Member } from '../scheduler/member.ts';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
 import { Scheduler } from '../scheduler/scheduler.ts';
+import { makeAssignmentTimeline, timelineRange, clockRange } from '../scheduler/assignmentTimeline.ts';
 import type { SchedulerAssignment, SchedulerJob, SchedulerUser } from '../scheduler/types.ts';
 import { RANKS, scheduledDays, type ScheduleData, type ScheduleSlot } from '../../shared/systemTypes.tsx';
 import { Users, type UserDocument } from '../db/users.ts';
@@ -46,10 +47,13 @@ const readSchedule = async (): Promise<ScheduleData> => {
 
     return {
       id: String(assignment._id),
-      jobName: mission?.name ?? '',
+      jobName: assignment.timeline?.missionName ?? mission?.name ?? '',
       day: storedDay(assignment),
-      startHour: assignment.startHour || mission?.startHour || '',
-      endHour: assignment.endHour || mission?.endHour || '',
+      startHour: assignment.timeline?.startHour ?? (assignment.startHour || mission?.startHour || ''),
+      endHour: assignment.timeline?.endHour ?? (assignment.endHour || mission?.endHour || ''),
+      occurrenceKey: assignment.timeline?.occurrenceKey,
+      plannedStartAt: assignment.timeline?.startAt.toISOString(),
+      plannedEndAt: assignment.timeline?.endAt.toISOString(),
       jobId: assignment.jobId,
       memberId: assignment.memberId,
       memberName: nameMap.get(assignment.memberId) ?? assignment.memberId ?? null,
@@ -131,6 +135,7 @@ const getDoneAssignments = (assignments: AssignmentDocument[]): SchedulerAssignm
         done: assignment.done,
         startHour: assignment.startHour,
         endHour: assignment.endHour,
+        timeline: assignment.timeline,
       });
     });
   }
@@ -190,22 +195,28 @@ router.post('/', async (_req: Request, res: Response) => {
     });
 
     // If no assignments were created, return an error
-    if (created.length === 0) return { assignmentCount: 0, day: null };
+    if (created.length === 0) return res.json({ assignmentCount: 0, day: null });
 
     // Create the assignments
     const missionById = new Map(jobs.map((job) => [job.id, job]));
     await Assignments.insertMany(created.map((assignment) => {
       // Get the mission and the end time
       const mission = missionById.get(assignment.jobId);
-      const endMs = dayTimeToMiliseconds(assignment.day, mission?.endHour ?? '');
+      if (!mission) throw new Error('Missing mission for generated assignment');
+      const timeline = makeAssignmentTimeline({
+        missionId: mission.id, day: assignment.day, missionName: mission.name,
+        fairnessJobId: mission.fairnessJobId, startHour: mission.startHour,
+        endHour: mission.endHour, requireBreak: mission.requireBreak,
+      });
 
       const now = new Date();
       return {
         memberId: assignment.memberId,
         jobId: assignment.jobId,
         day: assignment.day,
-        done: now.getTime() >= endMs,
-        timestamp: dateToDayKey(now),
+        done: now.getTime() >= timeline.endAt.getTime(),
+        timestamp: now,
+        timeline,
       };
     }));
 
@@ -276,14 +287,10 @@ router.get('/available', async (_req: Request, res: Response) => {
     for (const assignment of assignments) {
       if (!assignment.memberId) continue;
       const mission = missionById.get(assignment.jobId);
-      if (!mission) continue;
-
-      const day = storedDay(assignment);
-      const startMs = dayTimeToMiliseconds(day, assignment.startHour || mission.startHour);
-      let endMs = dayTimeToMiliseconds(day, assignment.endHour || mission.endHour);
-      if (endMs <= startMs) endMs += 24 * MILLISECONDS_IN_AN_HOUR;
-
-      if (startMs < window.end && endMs > window.start) busy.add(assignment.memberId);
+      const span = timelineRange(assignment.timeline) ?? (mission ? clockRange(
+        storedDay(assignment), assignment.startHour || mission.startHour, assignment.endHour || mission.endHour,
+      ) : null);
+      if (span && span.start < window.end && span.end > window.start) busy.add(assignment.memberId);
     }
 
     // Present right now and not busy in the ±DISTANCE window

@@ -250,6 +250,9 @@ export type ScheduleSlot = {
     day: string | Date
     startHour: string
     endHour: string
+    occurrenceKey?: string
+    plannedStartAt?: string
+    plannedEndAt?: string
     jobId?: string
     memberId?: string
     memberName: string | null

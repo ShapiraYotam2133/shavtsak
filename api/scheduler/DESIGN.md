@@ -140,3 +140,7 @@ After the pass, seats nobody could take stay empty. Repair moves a generated ass
 ## Hand edits
 
 `AssignmentManager` uses the same `Member`, `Opening`, and `Eligibility` for one seat at a time. It loads users, missions, ranks, and stored assignments, builds the member, credits that member’s other assignments, and refuses the edit when the day has reached the mission maximum, the member is already on that mission that day, or `isAllowed` fails. Hand edits call `isAllowed` with rest disregarded. Rest is checked only when the scheduler fills a seat. `blockedNames` is that check across the roster. `remove` deletes the stored row. `retime` stores a start and end on that assignment and checks `isAllowed` against that range. Hours equal to the mission are left unset, so the seat keeps the mission clock. Other seats of the mission are unchanged. Credit of a stored assignment uses its own hours when they are set.
+
+## Planned assignment snapshots
+
+Newly persisted rows carry a timeline with a mission/day occurrence key, category, label, original planned clocks and full instants. Credit and availability use the stored timeline when present, falling back to the mission for older rows. Retime updates the planned snapshot. The timeline does not yet represent verified actual work or prevent destructive changes; occurrence editing, legacy backfill and historical protections are subsequent work.

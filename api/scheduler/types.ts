@@ -1,4 +1,5 @@
 import type { EligibilitySnapshot } from '../../shared/systemTypes.tsx';
+import type { AssignmentTimeline } from './assignmentTimeline.ts';
 
 export type PresenceStatus = 'home' | 'miluim' | 'go' | 'return'
 
@@ -57,6 +58,7 @@ export type SchedulerAssignment = {
   done: boolean
   startHour?: string
   endHour?: string
+  timeline?: AssignmentTimeline
 };
 
 export type SchedulerRank = {
@@ -114,6 +116,7 @@ export type StoredAssignment = {
   startHour?: string
   endHour?: string
   timestamp?: Date | string
+  timeline?: AssignmentTimeline
 };
 
 export type EditContext = {
