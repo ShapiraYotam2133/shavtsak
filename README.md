@@ -117,7 +117,7 @@ On macOS or Linux, use `NODE_ENV=production npm start` instead of `set`.
 - A run fills missing future intervals only. Existing seats, including locked ones, are retained. Clearing the future schedule leaves locked and started assignments intact.
 - An occurrence edit does not edit the recurring template. Shortening retains the processed work; extension checks the continuing members. If reducing staffing, finish/cancel excess seats first.
 - Set before/after rest thresholds per mission. Automatic placement respects them; manual overrides are allowed only for explicitly advisory thresholds, require a reason and never bypass overlap, qualification, rank or known presence. Missing data is not proof of actual rest.
-- Fairness counts one occurrence per member, sums effective planned hours, and separately displays explicitly confirmed hours. Ranking is a heuristic (60% rest, 40% fairness; counts and hours equally weighted in the fairness component), not a guaranteed mathematical optimum.
+- Fairness counts one occurrence per member, sums effective planned hours, and separately displays explicitly confirmed hours. Ranking is a heuristic (50% rest, 30% hours fairness, 20% assignment-count fairness), not a guaranteed mathematical optimum.
 - The app is still unauthenticated. Do not expose it publicly or store real personal information in the Git repository.
 
 ### Before enabling live scheduling

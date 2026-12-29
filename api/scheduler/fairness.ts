@@ -31,8 +31,9 @@ export class Fairness {
       // Sort by gap from the mean
       const score = (member:Member) => {
         const count = member.countOf(jobId);
-        const fairness = 0.5*(count-mean)/countSpan + 0.5*(member.hoursOf(jobId)-meanHours)/hourSpan;
-        return 0.4*fairness + 0.6*(range ? member.restDistance(range) : 0);
+        const countFairness = (count-mean)/countSpan;
+        const hoursFairness = (member.hoursOf(jobId)-meanHours)/hourSpan;
+        return 0.2*countFairness + 0.3*hoursFairness + 0.5*(range ? member.restDistance(range) : 0);
       };
       const gap = score(mem_l)-score(mem_r);
       if (Math.abs(gap)>1e-10) return gap;
