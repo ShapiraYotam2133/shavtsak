@@ -243,6 +243,12 @@ durations across rows. Same-category overlapping intervals occupy separate colum
 Selecting a cell exposes names and mission mappings; detailed edits stay available
 in list view. Resolved cells can be reviewed in bulk, unresolved cells are flagged, and optional cell approval does not write to the database. The sticky footer previews and confirms the entire import. Empty placeholders are not sent to the import API. Automatic mission
 matching requires a unique name/time match, respecting the occurrence date at midnight.
+OCR uses the contiguous clock sequence to locate the table body; an explicit clock
+range at the start of a merged cell may override its visual range. Unique first-
+or last-name matches are resolved without guessing ambiguous candidates. Source
+lines remain visible: explicitly external personnel can be excluded reversibly,
+and annotations and mixed-period cells require review. Per-row validation reasons
+explain why a cell cannot be approved. Excluded rows are not submitted to the API.
 Existing mission definitions can also populate a blank grid for a selected 05:00-to-05:00 planning day, including full intersecting shifts that have started. Exact repeats are deduplicated and in-progress records can later be confirmed as completed. Preview shows distinct new, confirmed, duplicate and error counts.
 
 A mission creator may request a full-day series of equal-duration shifts through
@@ -274,6 +280,7 @@ occurrences are marked cancelled, and active planned spans are shortened at the
 stop timestamp. A stop does not infer actual attendance. Cancelled occurrences
 remain materialized keys but cannot generate new work. Stopped definitions are
 hidden by default on the mission screen and cannot be reopened by editing.
+
 
 
 

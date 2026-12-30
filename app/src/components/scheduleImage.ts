@@ -1,6 +1,7 @@
 import { createWorker, PSM } from 'tesseract.js'
+import { parseCellText, cellClockRange } from '@shared/importCellText.ts'
 
-export type DetectedRow = { task: string; person: string; start: string; end: string; positionInCell?:number }
+export type DetectedRow = { task: string; person: string; start: string; end: string; positionInCell?:number; sourceText?:string; excluded?:boolean; reviewNote?:string; explicitRole?:'lead'|'driver' }
 type Cell = { x: number; y: number; w: number; h: number }
 
 export function lineCenters(scores: number[], threshold: number): number[] {
@@ -70,35 +71,50 @@ export async function readScheduleImage(file:File,date:string,progress:(message:
     for(const ci of [cols.length-1,0,...cols.map((_,i)=>i).filter(i=>i!==0&&i!==cols.length-1)]){
       const c=cols[ci],ys=bounds(c)
       if(ys.length<3||ys.length>40)continue
-      const candidate:typeof spans=[]
-      let previousEnd=-1
+      let candidate:typeof spans=[],best:typeof spans=[]
+      let previousEnd=-1,first=0,bestFirst=0,bestLast=0
       for(let k=1;k<ys.length-1;k++){
         const pair=clockPair(await read({x:c.x,y:ys[k],w:c.w,h:ys[k+1]-ys[k]},true))
-        if(!pair)break
+        if(!pair){candidate=[];previousEnd=-1;continue}
         let [start,end]=pair
+        if(!candidate.length)first=k
         while(start<previousEnd)start+=1440
         end+=Math.floor(start/1440)*1440
         if(end<=start)end+=1440
-        if(end-start>1440||start>2880)break
+        if(end-start>1440||start>2880||(previousEnd>=0&&start!==previousEnd)){
+          candidate=[];previousEnd=-1;first=k;[start,end]=pair;if(end<=start)end+=1440
+        }
         candidate.push({start,end,y:ys[k],bottom:ys[k+1]});previousEnd=end
+        if(candidate.length>best.length){best=[...candidate];bestFirst=first;bestLast=k+1}
       }
-      if(candidate.length===ys.length-2){timeCol=ci;timeBounds=ys;spans=candidate;break}
+      if(best.length>=2&&best.length>spans.length){timeCol=ci;timeBounds=ys.slice(bestFirst-1,bestLast+1);spans=best;if(best.at(-1)!.end-best[0].start>=1440)break}
+    
     }
-    if(timeCol<0)throw new Error('לא זוהו כל שעות הטבלה. יש לנסות צילום ברור יותר או להזין שורות ידנית.')
+    // A partial clock run could silently omit historical rows; require the complete daily window.
+    if(timeCol<0||spans.at(-1)!.end-spans[0].start!==1440)throw new Error('לא זוהו 24 שעות רצופות בטבלה. יש לנסות צילום ברור יותר או להזין שורות ידנית.')
     const out:DetectedRow[]=[]
     for(const [i,c] of [...cols.entries()].reverse()){
       if(i===timeCol)continue
       progress('מזהה עמודה '+(i+1)+' מתוך '+cols.length)
       const task=await read({x:c.x,y:timeBounds[0],w:c.w,h:timeBounds[1]-timeBounds[0]})
-      const ys=bounds(c).filter(y=>y>=timeBounds[1]-5)
+      const bottom=timeBounds.at(-1)!
+      const ys=bounds(c).filter(y=>y>=timeBounds[1]-5&&y<=bottom+5)
       if(!ys.length||Math.abs(ys[0]-timeBounds[1])>8)ys.unshift(timeBounds[1])
+      if(ys.at(-1)!<bottom-8)ys.push(bottom)
       for(let k=0;k<ys.length-1;k++){
         const covered=spans.filter(s=>s.y>=ys[k]-6&&s.bottom<=ys[k+1]+6)
-        if(!covered.length)throw new Error('גבולות התאים אינם תואמים לשעות; יש לבדוק את התמונה')
         const raw=await read({x:c.x,y:ys[k],w:c.w,h:ys[k+1]-ys[k]})
-        const names=raw.split('\n').map(t=>t.trim()).filter(Boolean)
-        for(const [position,person] of (names.length?names:['']).entries()){
-          out.push({task:task.replace(/\n/g,' '),person,positionInCell:position,start:localDate(date,covered[0].start),end:localDate(date,covered.at(-1)!.end)})
+        if(!raw)continue
+        const overlapping=spans.filter(s=>s.y<ys[k+1]-6&&s.bottom>ys[k]+6)
+        if(!overlapping.length)continue
+        const visualStart=overlapping[0].start,visualEnd=overlapping.at(-1)!.end
+        const parsed=parseCellText(raw)
+        const override=parsed.clock?cellClockRange(parsed.clock,visualStart,visualEnd):null
+        const range=override??{start:visualStart,end:visualEnd}
+        for(const line of parsed.lines){
+          out.push({task:task.replace(/\n/g,' '),person:line.person,sourceText:line.sourceText,positionInCell:line.position,excluded:line.external,explicitRole:line.explicitRole,
+            reviewNote:line.reviewNote??(covered.length!==overlapping.length?'גבולות התא אינם תואמים לשעות':parsed.clock&&!override?'השעות הכתובות בתא אינן תואמות — יש לבדוק ידנית':undefined),
+            start:localDate(date,range.start),end:localDate(date,range.end)})
           if(out.length>400)throw new Error('זוהו יותר מ־400 שורות')
         }
       }
@@ -107,4 +123,5 @@ export async function readScheduleImage(file:File,date:string,progress:(message:
     return out
   } finally { await worker.terminate() }
 }
+
 

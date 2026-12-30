@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Explain row-level draft approval blockers and allow reversible exclusion of non-importable source lines. Improve browser OCR of titled tables, explicit merged-cell clock ranges, role prefixes and unique surname matching; keep mixed-period annotations for review.
+
 - Autofill unique first-name matches in historical imports, suggest ambiguous matches without guessing, map ordered OCR cell lines to paired catalog roles, and provide cell-level draft approval with a persistent batch validation and save footer.
 
 - Improve historical assignment import: select past planning dates, optionally reuse recurring templates before their start date, preserve actual occurrence snapshots, include explicitly confirmed in-progress rows without marking the planned end as actual, and preview import counts. Exact reimports remain idempotent.
@@ -59,6 +61,7 @@
 - Highlight full-length assignments whose configured minimum rest matches the assignment duration on both sides; keep other assignments and the horizon-based planning estimate under expandable details.
 - Include known-gap minimum, average and minimum-rest compliance counts per side. Do not treat unknown gaps as measurements or mix different rest requirements in one group.
 - Leave scheduling, eligibility and the optimization objective unchanged.
+
 
 
 

@@ -5,7 +5,8 @@ export function personCandidates<T extends {name:string}>(people:readonly T[], s
   if(!key)return [];
   if(key.includes(' '))return people.filter(person=>normalizeImportText(person.name)===key);
   // Match only a literal first name; partial and ambiguous identities are never guessed.
-  return people.filter(person=>normalizeImportText(person.name).split(' ')[0]===key);
+  // A literal surname can also be used, provided the resulting candidates are unique.
+  return people.filter(person=>{const parts=normalizeImportText(person.name).split(' ');return parts[0]===key||parts.at(-1)===key});
 }
 
 /** Position is supplied only by the image reader, never by structured row imports. */
@@ -20,3 +21,4 @@ export function orderedTaskName(source:string,position:number|undefined,names:re
   if(matches.length!==1)return source;
   return position===0?'מפקד '+matches[0]:matches[0];
 }
+

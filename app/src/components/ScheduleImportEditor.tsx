@@ -22,7 +22,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   const [date,setDate]=useState(day>today?today:day)
   const [allowEarlier,setAllowEarlier]=useState(false)
   const [validatedData,setValidatedData]=useState<ScheduleImportRow[]>([])
-  const choices=(key:string)=>importMissionsOnDay(missions,occurrences,key,today,allowEarlier)
+  const choices=(key:string,earlier=allowEarlier)=>importMissionsOnDay(missions,occurrences,key,today,earlier)
   const [rows,setRows]=useState<Draft[]>([])
   const [busy,setBusy]=useState(false)
   const [message,setMessage]=useState('')
@@ -37,24 +37,39 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   const grid=makeImportGrid(rows)
   const selected=grid.cells.find(c=>c.key===selectedCell)
   useEffect(()=>{if(selectedCell)cellEditor.current?.scrollIntoView({block:'nearest'})},[selectedCell,view])
-  const active=(r:Draft)=>Boolean(r.person||r.memberId)
+  const active=(r:Draft)=>!r.excluded&&Boolean(r.person||r.memberId||r.sourceText)
   const errorIndices=new Set(preview?.rows.filter(r=>r.action==='error').map(r=>resultIndices[r.index])??[])
-  const unresolved=new Set(rows.flatMap((r,i)=>active(r)&&(!people.some(p=>p.name===r.memberId)||!choices(r.day).some(m=>m.id===r.missionId)||!workState(Date.parse(r.start),Date.parse(r.end),Date.now()))?[i]:[]))
+  function issues(r:Draft):string[]{
+    if(!active(r))return []
+    const reasons:string[]=[]
+    if(r.reviewNote)reasons.push(r.reviewNote)
+    if(!people.some(p=>p.name===r.memberId))reasons.push('לא נבחר משתמש מזוהה')
+    const mission=choices(r.day).find(m=>m.id===r.missionId)
+    if(!mission)reasons.push('לא נבחרה משימה תקפה לתאריך; אם הוא קודם להגדרה, יש לאפשר שימוש בתבנית היסטורית')
+    const start=Date.parse(r.start),end=Date.parse(r.end)
+    if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end)reasons.push('טווח השעות אינו תקין')
+    else if(start>Date.now())reasons.push('המשימה טרם התחילה — ייבוא היסטורי מוגבל לעבודה שכבר החלה')
+    const range=mission?missionInterval(mission,r.day):null
+    if(range&&(r.start<range.start||r.end>range.end))reasons.push('השעות אינן בתוך טווח המשימה שנבחרה')
+    return reasons
+  }
+  const rowIssues=rows.map(issues)
+  const unresolved=new Set(rowIssues.flatMap((reasons,i)=>reasons.length?[i]:[]))
   const reviewIndices=new Set([...errorIndices,...unresolved])
   const nextReview=()=>{const cell=grid.cells.find(c=>c.indices.some(i=>reviewIndices.has(i)));if(cell){setView('grid');setSelectedCell(cell.key);cellEditor.current?.scrollIntoView({block:'nearest'})}else setView('list')}
   const invalidateCell=(i:number)=>{const cell=grid.cells.find(c=>c.indices.includes(i));if(cell)setApprovedCells(old=>old.filter(key=>key!==cell.key))}
   const catalogNames=[...missions.map(m=>m.name),...occurrences.map(o=>o.name)]
   function roleFor(row:Draft,missionId:string){return choices(row.day).find(m=>m.id===missionId)?.name??row.roleLabel}
   function suggestedNames(r:Draft){return r.person&&!r.memberId?personCandidates(people,r.person):[]}
-  function resolve(raw:DetectedRow):Draft{
+  function resolve(raw:DetectedRow,earlier=allowEarlier):Draft{
     const match=unique(personCandidates(people,raw.person))
     const startDay=raw.start.slice(0,10)
-    const candidates=[...choices(startDay),...choices(shiftImportDay(startDay,-1))]
-    const roleLabel=orderedTaskName(raw.task,raw.positionInCell,catalogNames)
-    const matchMission=unique(missionMatches(candidates,roleLabel,raw.start,raw.end))
+    const candidates=[...choices(startDay,earlier),...choices(shiftImportDay(startDay,-1),earlier)]
+    const roleLabel=orderedTaskName(raw.task,raw.explicitRole==='lead'?0:raw.positionInCell,catalogNames)
+    const matchMission=raw.explicitRole==='driver'?undefined:unique(missionMatches(candidates,roleLabel,raw.start,raw.end))
     return {...raw,memberId:match?.name??'',missionId:matchMission?.mission.id??'',day:matchMission?.day??startDay,roleLabel:matchMission?.mission.name??roleLabel}
   }
-  function setDrafts(raw:DetectedRow[]){if(!raw.length||raw.length>400)throw new Error('יש להזין 1–400 שורות');setRows(raw.map(resolve));setApprovedCells([]);setPreview(null);setChecked(false);setSelectedCell(null);setView('grid')}
+  function setDrafts(raw:DetectedRow[]){if(!raw.length||raw.length>400)throw new Error('יש להזין 1–400 שורות');setRows(raw.map(r=>resolve(r)));setApprovedCells([]);setPreview(null);setChecked(false);setSelectedCell(null);setView('grid')}
   function change(i:number,patch:Partial<Draft>){invalidateCell(i);setRows(old=>old.map((r,j)=>j===i?{...r,...patch,...(patch.missionId?{roleLabel:roleFor(r,patch.missionId)}:{})}:r));setPreview(null);setChecked(false)}
   function loadDefined(){
     const drafts:Draft[]=[]
@@ -75,17 +90,14 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
     setRows(drafts);setApprovedCells([]);setSelectedCell(null);setPreview(null);setChecked(false);setView('grid')
     setMessage('בחרו תא והזינו רק את מי שכבר התחיל לעבוד. תאים ריקים לא יישמרו. משימות החוצות את גבול היום מוצגות במלואן.')
   }
-  function remove(i:number){
-    invalidateCell(i);setRows(old=>old.filter((_,j)=>j!==i));setPreview(null);setChecked(false)
-  }
   function addToCell(indices:number[]){
     if(rows.length>=400)return
     const first=rows[indices[0]]
-    const draft=first.positionInCell===undefined?{...rows[indices.at(-1)!],person:'',memberId:''}:resolve({...first,person:'',positionInCell:indices.length})
+    const draft=first.positionInCell===undefined?{...rows[indices.at(-1)!],person:'',memberId:'',sourceText:undefined,reviewNote:undefined,explicitRole:undefined,excluded:false}:resolve({...first,person:'',sourceText:undefined,reviewNote:undefined,explicitRole:undefined,excluded:false,positionInCell:indices.length})
     invalidateCell(indices[0]);setRows(old=>[...old,draft]);setPreview(null);setChecked(false)
   }
   function cellMission(indices:number[],missionId:string){
-    invalidateCell(indices[0]);setRows(old=>old.map((row,i)=>indices.includes(i)?{...row,missionId,roleLabel:roleFor(row,missionId)}:row));setPreview(null);setChecked(false)
+    invalidateCell(indices[0]);setRows(old=>old.map((row,i)=>indices.includes(i)&&!row.excluded?{...row,missionId,roleLabel:roleFor(row,missionId)}:row));setPreview(null);setChecked(false)
   }
   function parseTable(data:readonly (readonly unknown[])[]){
     const header=data[0]?.map(x=>String(x).trim())??[]
@@ -134,7 +146,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
       <p className="text-sm">אפשר לטעון צילום של טבלה או Excel. יש לבחור את התאריך הראשון בתמונה. הזיהוי מתבצע בדפדפן; התמונה אינה נשלחת לשרת.</p>
       <label>תאריך השיבוץ <input className={field} type="date" max={today} value={date} onChange={e=>setDate(e.target.value)} disabled={busy||rows.length>0}/></label>
-      <label className="flex gap-2 text-sm"><input type="checkbox" checked={allowEarlier} disabled={busy||rows.length>0} onChange={e=>{setAllowEarlier(e.target.checked);setPreview(null);setChecked(false)}}/> שימוש בתבניות הקיימות גם לתאריכים שלפני הגדרתן (יש לוודא שהן מתאימות לעבודה שבוצעה)</label>
+      <label className="flex gap-2 text-sm"><input type="checkbox" checked={allowEarlier} disabled={busy} onChange={e=>{const enabled=e.target.checked;setAllowEarlier(enabled);setRows(old=>old.map(r=>{if(r.missionId&&choices(r.day,enabled).some(m=>m.id===r.missionId))return r;const matched=resolve(r,enabled);return {...r,missionId:matched.missionId,day:matched.day,roleLabel:matched.roleLabel}}));setApprovedCells([]);setPreview(null);setChecked(false)}}/> שימוש בתבניות הקיימות גם לתאריכים שלפני הגדרתן (יש לוודא שהן מתאימות לעבודה שבוצעה)</label>
       <p className="text-xs text-stone-600">הטבלה היומית מתחילה ב־05:00 ומסתיימת ב־05:00 למחרת. משימה שכבר החלה אך טרם הסתיימה תירשם עם התחלה בפועל וסיום מתוכנן; אין אישור עבודה עתידית.</p>
       <button className="self-start rounded-lg border border-emerald-700 p-2 text-emerald-800" disabled={busy||rows.length>0} onClick={loadDefined}>פתיחת טבלה מהמשימות המוגדרות לתאריך</button>
       <input className={field} type="file" accept="image/*,.xlsx,.xls,.csv" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void fileInput(f);e.target.value=''}}/>
@@ -143,7 +155,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       {rows.length>0&&<div className="flex flex-wrap items-center gap-2">
         <button className={view==='grid'?btn:'rounded-xl border p-2'} onClick={()=>setView('grid')} disabled={busy}>טבלת משמרות</button>
         <button className={view==='list'?btn:'rounded-xl border p-2'} onClick={()=>setView('list')} disabled={busy}>רשימה / עריכת שעות</button>
-        <span className="text-sm">{rows.filter(active).length} שיבוצים · {rows.filter(active).length-reviewIndices.size} מותאמים ראשונית · {reviewIndices.size} דורשים תיקון</span>
+        <span className="text-sm">{rows.filter(active).length} שיבוצים · {rows.filter(active).length-reviewIndices.size} מותאמים ראשונית · {reviewIndices.size} דורשים תיקון · {rows.filter(r=>r.excluded).length} לא לייבוא</span>
         {reviewIndices.size>0&&<button className="rounded-lg border border-amber-500 p-2 text-amber-900" disabled={busy} onClick={nextReview}>מעבר לתא שדורש תיקון</button>}
         <button className="mr-auto rounded-lg border p-2 text-red-700" disabled={busy} onClick={()=>{if(window.confirm('לנקות את הטבלה שלא נשמרה?')){setRows([]);setApprovedCells([]);setSelectedCell(null);setPreview(null);setChecked(false)}}}>ניקוי טיוטה</button>
       </div>}
@@ -159,26 +171,31 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
           </select>
         </label>
         {selected.indices.map(i=><div key={i} className="mt-2 grid grid-cols-[1fr_1fr_auto] items-center gap-2">
-          <div><span className="block text-xs text-stone-600">{rows[i].person?'זוהה: '+rows[i].person:(choices(rows[i].day).find(m=>m.id===rows[i].missionId)?.minRank||'בחירת עובד')}</span>
-            <input className={field} list="import-people" disabled={busy} placeholder="הקלידו שם" value={rows[i].memberId} onChange={e=>change(i,{memberId:e.target.value})}/>
-            {suggestedNames(rows[i]).length>1&&<div className="flex flex-wrap gap-1">{suggestedNames(rows[i]).map(p=><button key={p.name} type="button" className="rounded border bg-white p-1 text-xs" onClick={()=>change(i,{memberId:p.name})} disabled={busy}>{p.name}</button>)}</div>}</div>
-          <div><span className="block text-xs text-stone-600">{rows[i].roleLabel||'משימה'}</span><select className={field} disabled={busy} value={rows[i].missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{choices(rows[i].day).map((m,j)=><option key={m.id+'-'+j} value={m.id}>{missionLabel(m)}</option>)}</select></div>
-          <button disabled={busy} aria-label="הסרת עובד" onClick={()=>remove(i)}>×</button>
-          {preview?.rows[resultIndices.indexOf(i)]?.message&&<p className="col-span-3 text-xs">{preview.rows[resultIndices.indexOf(i)].message}</p>}
+          <div><span className="block text-xs text-stone-600">{rows[i].sourceText?'מקור: '+rows[i].sourceText:rows[i].person?'זוהה: '+rows[i].person:(choices(rows[i].day).find(m=>m.id===rows[i].missionId)?.minRank||'בחירת עובד')}</span>
+            <input className={field} list="import-people" disabled={busy||rows[i].excluded} placeholder="הקלידו שם" value={rows[i].memberId} onChange={e=>change(i,{memberId:e.target.value})}/>
+            {suggestedNames(rows[i]).length>1&&<div className="flex flex-wrap gap-1">{suggestedNames(rows[i]).map(p=><button key={p.name} type="button" className="rounded border bg-white p-1 text-xs" onClick={()=>change(i,{memberId:p.name})} disabled={busy||rows[i].excluded}>{p.name}</button>)}</div>}</div>
+          <div><span className="block text-xs text-stone-600">{rows[i].roleLabel||'משימה'}</span><select className={field} disabled={busy||rows[i].excluded} value={rows[i].missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{choices(rows[i].day).map((m,j)=><option key={m.id+'-'+j} value={m.id}>{missionLabel(m)}</option>)}</select></div>
+          <button disabled={busy} aria-label={rows[i].excluded?'החזרת שורה לייבוא':'לא לייבא שורה'} title={rows[i].excluded?'החזרה לייבוא':'לא לייבא'} onClick={()=>change(i,{excluded:!rows[i].excluded,...(rows[i].excluded&&rows[i].explicitRole==='driver'?{reviewNote:'יש לבחור תפקיד מתאים לנהיגה'}:{})})}>{rows[i].excluded?'↶':'×'}</button>
+          {rows[i].excluded?<p className="col-span-3 rounded bg-stone-100 p-1 text-xs text-stone-600">לא לייבוא — אפשר להחזיר באמצעות החץ.</p>:<>
+            {rowIssues[i].length>0&&<ul className="col-span-3 list-disc pr-5 text-xs text-red-800">{rowIssues[i].map(reason=><li key={reason}>{reason}</li>)}</ul>}
+            {rows[i].reviewNote&&<button className="col-span-3 rounded border border-amber-500 bg-white p-1 text-xs" disabled={busy} onClick={()=>change(i,{reviewNote:undefined})}>בדקתי את הטקסט והשעות בשורה זו</button>}
+            {preview?.rows[resultIndices.indexOf(i)]?.message&&<p className="col-span-3 text-xs">{preview.rows[resultIndices.indexOf(i)].message}</p>}
+          </>}
         </div>)}
         <button className="mt-2 rounded-lg border bg-white p-2" disabled={busy||rows.length>=400} onClick={()=>addToCell(selected.indices)}>＋ הוספת עובד לתא</button>
         <button className="mr-2 mt-2 rounded-lg border bg-white p-2" disabled={busy} onClick={()=>setView('list')}>שינוי יום או שעות</button>
-        <button className="mr-2 mt-2 rounded-lg bg-emerald-700 p-2 text-white disabled:opacity-40" disabled={busy||!selected.indices.some(i=>active(rows[i]))||selected.indices.some(i=>reviewIndices.has(i))} onClick={()=>{setApprovedCells(old=>[...new Set([...old,selected.key])]);setSelectedCell(null)}}>אישור התא בטיוטה</button>
+        {selected.indices.some(i=>reviewIndices.has(i))&&<p className="mt-2 text-sm text-red-800">האישור חסום בגלל השורות המסומנות למעלה. תקנו את הסיבה או סמנו שורה שאינה מיועדת לייבוא.</p>}
+        <button className="mr-2 mt-2 rounded-lg bg-emerald-700 p-2 text-white disabled:opacity-40" disabled={busy||!selected.indices.some(i=>active(rows[i])||rows[i].excluded)||selected.indices.some(i=>reviewIndices.has(i))} onClick={()=>{setApprovedCells(old=>[...new Set([...old,selected.key])]);setSelectedCell(null)}}>אישור התא בטיוטה</button>
       </section>}
       {view==='list'&&
 <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm"><thead><tr>{['מקור','משימה','יום המשימה','משתמש','התחלה','סיום','בדיקה',''].map((x,i)=><th key={i}>{x}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i} className="border-t border-emerald-100">
-      <td className="max-w-36 break-words">{r.task}<br/>{r.roleLabel&&r.roleLabel!==r.task&&<span className="text-xs">{r.roleLabel}<br/></span>}{r.person}</td>
+      <td className="max-w-36 break-words">{r.task}<br/>{r.roleLabel&&r.roleLabel!==r.task&&<span className="text-xs">{r.roleLabel}<br/></span>}{r.sourceText||r.person}</td>
       <td><select className={field} disabled={busy} value={r.missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{choices(r.day).map(m=><option key={m.id} value={m.id}>{missionLabel(m)}</option>)}</select></td>
       <td><input className={field} type="date" max={today} disabled={busy} value={r.day} onChange={e=>change(i,{day:e.target.value,missionId:''})}/></td>
       <td><input className={field} list="import-people" disabled={busy} placeholder="חיפוש שם" value={r.memberId} onChange={e=>change(i,{memberId:e.target.value})}/></td>
       <td><input className={field} type="datetime-local" disabled={busy} value={r.start} onChange={e=>change(i,{start:e.target.value})}/></td>
       <td><input className={field} type="datetime-local" disabled={busy} value={r.end} onChange={e=>change(i,{end:e.target.value})}/></td>
-      <td className={reviewIndices.has(i)?'text-red-700':'text-emerald-800'}>{preview?.rows[resultIndices.indexOf(i)]?.message??(unresolved.has(i)?'דורש תיקון':active(r)?'מותאם':'')}</td><td><button disabled={busy} aria-label="הסרת שורה" onClick={()=>remove(i)}>×</button></td>
+      <td className={reviewIndices.has(i)?'text-red-700':'text-emerald-800'}>{r.excluded?'לא לייבוא':preview?.rows[resultIndices.indexOf(i)]?.message??(unresolved.has(i)?rowIssues[i].join(' · '):active(r)?'מותאם':'')}{!r.excluded&&r.reviewNote&&<button className="block rounded border p-1 text-xs" disabled={busy} onClick={()=>change(i,{reviewNote:undefined})}>בדקתי את השורה</button>}</td><td><button disabled={busy} aria-label={r.excluded?'החזרה לייבוא':'לא לייבא שורה'} onClick={()=>change(i,{excluded:!r.excluded,...(r.excluded&&r.explicitRole==='driver'?{reviewNote:'יש לבחור תפקיד מתאים לנהיגה'}:{})})}>{r.excluded?'↶':'×'}</button></td>
       </tr>)}</tbody></table></div>}
       <datalist id="import-people">{people.map(p=><option key={p.name} value={p.name}/>)}</datalist>
       <button className="self-start rounded-lg border p-2" disabled={busy||rows.length>=400} onClick={()=>{setRows(old=>[...old,{task:'',person:'',start:date+'T08:00',end:date+'T12:00',day:date,missionId:'',memberId:''}]);setPreview(null);setChecked(false);setView('list')}}>+ שורה</button>
@@ -193,5 +210,6 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       </div>
     </div></div>
 }
+
 
 
