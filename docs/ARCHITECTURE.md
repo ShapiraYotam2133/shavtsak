@@ -246,6 +246,7 @@ the selected occurrence range on request, moves only that draft row, and resets
 affected cell approvals and previews. Server-side historical range checks remain
 unchanged. Resolved cells can be reviewed in bulk, unresolved cells are flagged, and optional cell approval does not write to the database. The sticky footer previews and confirms the entire import. Empty placeholders are not sent to the import API. Automatic mission
 matching requires a unique name/time match, respecting the occurrence date at midnight.
+OCR detects rulings using local contrast rather than only absolute darkness, and applies a conservative small-angle deskew when supported by the image. The clock column is retried with a numeric whitelist; one unreadable interior interval can be inferred from adjacent recognized endpoints and is always flagged for manual review. Known catalog labels may identify sections in a free-text column; unfamiliar text stays unresolved instead of creating records automatically.
 OCR uses the contiguous clock sequence to locate the table body; an explicit clock
 range at the start of a merged cell may override its visual range. Unique first-
 or last-name matches are resolved without guessing ambiguous candidates. Source

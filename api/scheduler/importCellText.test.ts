@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseCellText,explicitCellClock,cellClockRange} from '../../shared/importCellText.ts';
-import {personCandidates,normalizeTaskName,orderedTaskName} from '../../shared/importMatching.ts';
+import {personCandidates,normalizeTaskName,orderedTaskName,catalogHeading,catalogSections} from '../../shared/importMatching.ts';
+import {tableLineCenters,axisRuleScores,estimateDeskew,findClockRun} from '../../shared/importTableGeometry.ts';
 import {retimeImportDraft,importCellKey} from '../../shared/importDraftTiming.ts';
 
 test('standalone short clock range in a merged cell is not a person and may cross midnight',()=>{
@@ -56,4 +57,44 @@ test('manual time changes move one draft row and invalidate both affected cell k
   assert.equal(updated.rows[1],rows[1]);
   assert.equal(rows[0].start,'2026-01-01T08:00');
   assert.equal(retimeImportDraft(rows,0,{start:'2026-01-01T16:00',end:'2026-01-01T09:30'}),null);
+});
+
+test('local contrast detects table rules across varied background shades and title bands',()=>{
+  for(const bg of [255,245,230,210,195]){
+    for(const title of [false,true]){
+      const width=320,height=180,gray=new Uint8Array(width*height).fill(bg);
+      if(title)for(let y=0;y<25;y++)gray.fill(bg-35,y*width,(y+1)*width);
+      const vertical=[20,95,180,300],horizontal=[28,65,105,155];
+      for(const x of vertical)for(let y=28;y<=155;y++)gray[y*width+x]=bg-65;
+      for(const y of horizontal)for(let x=20;x<=300;x++)gray[y*width+x]=bg-65;
+      const image={width,height,gray};
+      assert.deepEqual(tableLineCenters(axisRuleScores(image,'x'),.40),vertical);
+      assert.deepEqual(tableLineCenters(axisRuleScores(image,'y',24,91),.46),horizontal);
+    }
+  }
+});
+test('deskew estimates a small rotation in a synthetic ruled image',()=>{
+  const width=420,height=240,gray=new Uint8Array(width*height).fill(240);
+  for(const base of [36,80,120,170,206])for(let x=5;x<width-5;x++){
+    const y=base+Math.round(Math.tan(2*Math.PI/180)*x);
+    gray[y*width+x]=30;
+  }
+  assert.ok(Math.abs(estimateDeskew({width,height,gray})-2)<=.5);
+});
+test('clock run can recover an interior unreadable interval, but only with review',()=>{
+  const rows=[{pair:[360,720] as [number,number],y:10,bottom:20},{pair:undefined,y:20,bottom:30},{pair:[1080,0] as [number,number],y:30,bottom:40},{pair:[0,360] as [number,number],y:40,bottom:50}];
+  const run=findClockRun(rows);
+  assert.equal(run.length,4);
+  assert.deepEqual(run[1],{start:720,end:1080,y:20,bottom:30,inferred:true});
+  assert.equal(run.at(-1)!.end-run[0].start,1440);
+  assert.deepEqual(findClockRun(rows.slice(0,3)),[]);
+});
+test('catalog headings preserve per-cell labels and unknown notes for manual review',()=>{
+  const names=['דוגמה א','דוגמה ב','עבודה כללית'];
+  assert.equal(catalogHeading('דוגמה א - תיאור',names),'דוגמה א');
+  assert.deepEqual(catalogSections('עבודה כללית: 10:30\nמשתמש לדוגמה\nדוגמה ב\nאדם נוסף','הערות',names),[
+    {task:'עבודה כללית',text:'משתמש לדוגמה',heading:'עבודה כללית: 10:30'},
+    {task:'דוגמה ב',text:'אדם נוסף',heading:'דוגמה ב'}
+  ]);
+  assert.deepEqual(catalogSections('טקסט לא מוכר','הערות',names),[{task:'הערות',text:'טקסט לא מוכר'}]);
 });

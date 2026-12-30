@@ -150,7 +150,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
     try{
       if(file.type.startsWith('image/')){
         setMessage('טוען מנוע זיהוי מקומי…')
-        setDrafts(await readScheduleImage(file,date,setMessage))
+        setDrafts(await readScheduleImage(file,date,setMessage,catalogNames))
       }else{parseTable(await readFirstSheet(file))}
       setMessage('ההתאמות הייחודיות מולאו אוטומטית. יש לתקן תאים מסומנים ולסקור את הטבלה לפני אישור מרוכז. לא נשמר דבר.')
     }catch(e){setMessage(e instanceof Error?e.message:'הקריאה נכשלה')}finally{setBusy(false)}

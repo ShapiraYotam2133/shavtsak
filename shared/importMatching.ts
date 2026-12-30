@@ -30,3 +30,30 @@ export function orderedTaskName(source:string,position:number|undefined,names:re
   return position===0?'מפקד '+matches[0]:matches[0];
 }
 
+
+// Match generic catalog column headings, including harmless trailing descriptions.
+// Multiple equally plausible labels remain unresolved.
+export function catalogHeading(source:string,names:readonly string[]):string|undefined {
+  const key=normalizeTaskName(source).replace(/\s*[:–—-]+\s*$/,'');
+  const pairs=[...new Set(names)].map(name=>({name,key:normalizeTaskName(name)}))
+    .filter(entry=>entry.key&&(key===entry.key||key.startsWith(entry.key+' ')||key.startsWith(entry.key+':')||key.startsWith(entry.key+'-')));
+  if(!pairs.length)return;
+  const length=Math.max(...pairs.map(entry=>entry.key.length));
+  const matches=pairs.filter(entry=>entry.key.length===length);
+  return matches.length===1?matches[0].name:undefined;
+}
+
+export function catalogSections(raw:string,column:string,names:readonly string[]):{task:string;text:string;heading?:string}[] {
+  const result:{task:string;text:string;heading?:string}[]=[];
+  if(catalogHeading(column,names))return [{task:catalogHeading(column,names)!,text:raw}];
+  let section:{task:string;text:string;heading?:string}={task:column,text:''};
+  for(const line of raw.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)){
+    const task=catalogHeading(line,names);
+    if(task){
+      if(section.text||section.heading)result.push(section);
+      section={task,text:'',heading:line};
+    }else section.text+=(section.text?'\n':'')+line;
+  }
+  if(section.text||section.heading)result.push(section);
+  return result;
+}

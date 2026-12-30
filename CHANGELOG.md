@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Improve browser OCR table geometry with local-contrast rules, conservative deskew, numeric retry and review-only recovery of one interior clock row. Recognize unique catalog headings in note columns while preserving unresolved text for manual review. Add synthetic geometry and clock-run tests.
+
 - Load the image-import wrapper with the initial application bundle to avoid obsolete lazy chunk URLs after deployments. Return genuine 404 responses for missing static and OCR assets rather than the application shell.
 
 - Display a Hebrew recovery message if the browser cannot load the image recognition module after a deployment; do not reload automatically or discard the draft.
