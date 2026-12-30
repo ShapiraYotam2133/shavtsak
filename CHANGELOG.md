@@ -24,3 +24,9 @@
 - Match existing missions by name and actual time range (including overnight occurrences); ambiguous matches stay unresolved.
 - Open an empty historical grid from existing mission definitions and skip unused placeholders.
 - Provide an explicitly previewed, atomic creation of equal-duration shifts across a full day without embedding any unit-specific template.
+
+## Ongoing mission definitions and non-destructive stopping
+
+- Mission creation automatically resolves the fairness category by name; the separate category field is removed from the normal form.
+- New missions default to today's calendar date and no end date; optional date limits remain for one-off work and historical imports.
+- Stop a named mission series in one transaction: snapshot legacy records, cancel future assignments/occurrences, truncate active planned intervals, and retain all historical data. Stopping does not certify actual attendance.

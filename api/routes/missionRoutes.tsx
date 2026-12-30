@@ -1,13 +1,14 @@
 import { Router, type Response } from 'express';
 import mongoose from 'mongoose';
 import { expandDailyShifts } from '../../shared/shiftSeries.ts';
+import { stopMissionSeries } from '../scheduler/liveOperations.ts';
 import { Assignments } from '../db/assignments.ts';
 import { MissionOccurrences, freezeMissionAssignments } from '../db/missionOccurrences.ts';
 import { Jobs } from '../db/jobs.ts';
-import { memberCounts, Mission, Missions } from '../db/missions.ts';
+import { memberCounts, Mission, Missions, type MissionLean } from '../db/missions.ts';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
-import { sendError } from '../globals.ts';
-import type { MissionRecord } from '../../shared/systemTypes.tsx';
+import { sendError, dateToDayKey } from '../globals.ts';
+import { OPEN_ENDED_DATE, type MissionRecord } from '../../shared/systemTypes.tsx';
 
 // Missions router
 const router = Router();
@@ -21,7 +22,7 @@ const router = Router();
 // Map a mission to a record
 const toRecord = (
   mission: {
-    _id: unknown, name: string, jobId: string, startDate: string, endDate: string,
+    _id: unknown, name: string, jobId: string, startDate: string, endDate: string, stoppedAt?:Date,
     weekdays: MissionRecord['weekdays'], requiredMembers?: number, minMembers?: number, maxMembers?: number, startHour: string,
     endHour: string, minRank: MissionRecord['minRank'], maxRank: MissionRecord['maxRank'],
     qualifications?: string[], requireBreak: boolean, restBeforeHours?:number, restAfterHours?:number, restAdvisory?:boolean, preferLastPatrol?: boolean
@@ -33,6 +34,7 @@ const toRecord = (
     jobId: mission.jobId,
     startDate: mission.startDate,
     endDate: mission.endDate,
+    stoppedAt:mission.stoppedAt?.toISOString(),
     weekdays: mission.weekdays,
     minMembers: counts.minMembers,
     maxMembers: counts.maxMembers,
@@ -107,11 +109,29 @@ router.post('/categories', async (req,res) => {
   }catch(error){sendError(res,500,'category_failed','יצירת התפקיד נכשלה');}
 });
 
+async function missionInput(body:unknown, previous?:MissionLean):Promise<Mission>{
+  if(!body||typeof body!=='object')throw new TypeError('invalid mission');
+  const input=body as Record<string,unknown>;
+  const name=typeof input.name==='string'?input.name.trim():'';
+  const startDate=input.startDate||dateToDayKey(new Date());
+  const endDate=input.endDate||OPEN_ENDED_DATE;
+  // Validate the non-catalog fields before creating an automatic category.
+  const draft=new Mission({...input,name,startDate,endDate,jobId:'000000000000000000000000'});
+  const supplied=typeof input.jobId==='string'&&input.jobId.trim()?input.jobId.trim():undefined;
+  let jobId=supplied??(previous?.name===draft.name?previous.jobId:undefined);
+  if(!jobId){
+    const category=await Jobs.findOneAndUpdate({name:draft.name},{$setOnInsert:{name:draft.name,weight:1}},{upsert:true,returnDocument:'after'});
+    if(!category)throw new Error('category failed');
+    jobId=String(category._id);
+  }
+  return new Mission({...input,name,startDate,endDate,jobId});
+}
+
 // Create a full daily series atomically; every shift retains the same category and constraints.
 router.post('/series', async (req,res) => {
   let session: mongoose.ClientSession | undefined;
   try {
-    const prototype=new Mission(req.body);
+    const prototype=await missionInput(req.body);
     if(await rejectMission(res,prototype))return;
     const windows=expandDailyShifts(prototype.startHour,prototype.endHour);
     if(!windows.length)return sendError(res,400,'invalid_series','משך המשמרת חייב לחלק יממה שלמה (1–12 שעות)');
@@ -120,7 +140,7 @@ router.post('/series', async (req,res) => {
     session=await mongoose.startSession();
     const created=await session.withTransaction(async()=>{
       for(const document of documents){
-        const duplicate=await Missions.exists({name:document.name,jobId:document.jobId,startHour:document.startHour,endHour:document.endHour,minRank:document.minRank,maxRank:document.maxRank,startDate:{$lte:document.endDate},endDate:{$gte:document.startDate},weekdays:{$in:document.weekdays}}).session(session!);
+        const duplicate=await Missions.exists({stoppedAt:{$exists:false},name:document.name,jobId:document.jobId,startHour:document.startHour,endHour:document.endHour,minRank:document.minRank,maxRank:document.maxRank,startDate:{$lte:document.endDate},endDate:{$gte:document.startDate},weekdays:{$in:document.weekdays}}).session(session!);
         if(duplicate)throw new Error('duplicate_series');
       }
       return Missions.insertMany(documents,{session});
@@ -136,7 +156,7 @@ router.post('/series', async (req,res) => {
 router.post('/', async (req, res) => {
   try {
     // Validate the mission
-    const mission = new Mission(req.body);
+    const mission = await missionInput(req.body);
     if (await rejectMission(res, mission)) return;
 
     // Create the mission
@@ -155,12 +175,13 @@ router.put('/:id', async (req, res) => {
     if (!missionId.match(/^[a-fA-F0-9]{24}$/)) return sendError(res, 404, 'mission_missing', 'המשימה אינה קיימת');
 
     // Validate the mission
-    const mission = new Mission(req.body);
+    const previous = await Missions.findById(missionId).lean();
+    if (!previous) return sendError(res, 404, 'mission_missing', 'המשימה אינה קיימת');
+    if(previous.stoppedAt)return sendError(res,409,'mission_stopped','משימה שהופסקה נשמרת בהיסטוריה; יש ליצור משימה חדשה');
+    const mission = await missionInput(req.body,previous);
     if (await rejectMission(res, mission)) return;
 
     // Preserve legacy assignment clocks and the occurrence definition before changing the recurrence.
-    const previous = await Missions.findById(missionId).lean();
-    if (!previous) return sendError(res, 404, 'mission_missing', 'המשימה אינה קיימת');
     await freezeMissionAssignments(previous);
 
     // Update the mission
@@ -172,6 +193,18 @@ router.put('/:id', async (req, res) => {
   } catch (error) {
     console.error(error);
     sendError(res, 500, 'mission_failed', 'עדכון המשימה נכשלה');
+  }
+});
+
+// Stop the selected category/name without deleting its completed history.
+router.post('/:id/stop',async(req,res)=>{
+  const id=String(req.params.id??'');
+  if(!/^[a-fA-F0-9]{24}$/.test(id))return sendError(res,400,'mission_missing','המשימה אינה קיימת');
+  try{
+    const count=await stopMissionSeries(id);
+    res.json({stopped:count});
+  }catch(error){
+    sendError(res,409,'stop_failed',error instanceof Error&&error.name==='AssignmentEditError'?error.message:'הפסקת המשימה נכשלה; לא נשמר שינוי');
   }
 });
 

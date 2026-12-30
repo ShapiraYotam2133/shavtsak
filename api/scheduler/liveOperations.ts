@@ -77,9 +77,10 @@ function existing(ctx:Context,id:string):Row{
 }
 async function occurrenceFor(ctx:Context,missionId:string,day:string,session:ClientSession){
   const id=occurrenceKey(missionId,day),found=ctx.occurrences.find(o=>o._id===id);
+  if(found?.cancelled)throw error('mission_stopped','מופע המשימה בוטל');
   if(found)return found;
   const job=ctx.jobs.find(j=>String(j._id)===missionId);
-  if(!job||!scheduledDays(job).includes(day))throw error('mission_day','לא נמצאה משימה ליום זה');
+  if(!job||!scheduledDays(job,day,day).includes(day))throw error('mission_day','לא נמצאה משימה ליום זה');
   const occurrence=createOccurrence(job,day);
   const [saved]=await MissionOccurrences.create([occurrence],{session});
   return saved.toObject();
@@ -135,6 +136,7 @@ export async function liveEdit(input:LiveInput){
         return;
       }
       if(input.action==='occurrence'){
+        if(ctx.jobs.find(j=>String(j._id)===input.missionId)?.stoppedAt)throw error('mission_stopped','משימה שהופסקה אינה ניתנת להארכה');
         const o=await occurrenceFor(ctx,input.missionId,input.day,session),prior=occurrenceSpan(o),end=instant(input.endAt);
         if(end<=prior.start||!Number.isInteger(input.minMembers)||!Number.isInteger(input.maxMembers)||input.minMembers<1||input.maxMembers<input.minMembers)
           throw error('bad_time','זמן הסיום או מספר המשתתפים אינם תקינים');
@@ -207,9 +209,10 @@ export async function importCompletedAssignments(input: unknown, apply: boolean)
           if(!ctx.users.some(u=>u.name===item.memberId))throw error('user_missing','המשתמש אינו קיים');
           const key=occurrenceKey(item.missionId,item.day);
           let o=ctx.occurrences.find(o=>o._id===key);
+          if(o?.cancelled)throw error('mission_stopped','מופע המשימה בוטל');
           if(!o){
             const job=ctx.jobs.find(j=>String(j._id)===item.missionId);
-            if(!job||!scheduledDays(job).includes(item.day))throw error('mission_day','לא קיימת משימה בתאריך זה');
+            if(!job||!scheduledDays(job,item.day,item.day).includes(item.day))throw error('mission_day','לא קיימת משימה בתאריך זה');
             o=createOccurrence(job,item.day);
           }
           const span={start,end},planned=occurrenceSpan(o);
@@ -244,4 +247,60 @@ export async function importCompletedAssignments(input: unknown, apply: boolean)
       return {rows:results,saved:true};
     });
   } finally {await session.endSession();}
+}
+
+// Stop all active definitions sharing the selected name and fairness category. Preserve every historical row.
+export async function stopMissionSeries(missionId:string):Promise<number>{
+  const session=await mongoose.startSession();
+  try{
+    return await session.withTransaction(async()=>{
+      const ctx=await load(session),now=Date.now(),at=new Date(now);
+      const chosen=ctx.jobs.find(j=>String(j._id)===missionId);
+      if(!chosen)throw error('mission_missing','המשימה אינה קיימת');
+      const targets=ctx.jobs.filter(j=>j.name===chosen.name&&j.jobId===chosen.jobId&&!j.stoppedAt);
+      if(!targets.length)return 0;
+      const ids=new Set(targets.map(j=>String(j._id)));
+      // Capture missing occurrences and legacy timelines before changing any definitions.
+      for(const row of ctx.rows.filter(r=>ids.has(r.jobId)&&!r.cancelled)){
+        const day=rowDay(row),key=occurrenceKey(row.jobId,day);
+        let occurrence=ctx.occurrences.find(o=>o._id===key);
+        if(!occurrence){
+          occurrence=createOccurrence(targets.find(j=>String(j._id)===row.jobId)!,day);
+          await MissionOccurrences.create([occurrence],{session});
+          ctx.occurrences.push(occurrence);
+        }
+        const timeline=rowTimeline(row,ctx),span=timelineRange(timeline);
+        if(!span)throw error('history_protected','לא ניתן לשחזר שיבוץ קודם');
+        if(row.actualEndAt&&span.end>now)throw error('history_protected','קיים תיעוד בפועל החורג ממועד ההפסקה');
+        if(span.start>=now){
+          await Assignments.updateOne({_id:row._id},{$set:{timeline,originalTimeline:row.originalTimeline??timeline,cancelled:true,locked:true}},{session});
+        }else if(span.end>now){
+          // Stopping a definition changes the plan; it does not certify that a person actually worked.
+          await Assignments.updateOne({_id:row._id},{$set:{timeline:segmentTimeline(timeline,span.start,now),originalTimeline:row.originalTimeline??timeline,done:true,locked:true}},{session});
+        }else if(!row.timeline){
+          await Assignments.updateOne({_id:row._id},{$set:{timeline}},{session});
+        }
+      }
+      // Materialize a currently active but unassigned occurrence too, so its planned span ends now.
+      const today=dateToDayKey(at),prior=new Date(at);prior.setDate(prior.getDate()-1);
+      for(const job of targets)for(const day of scheduledDays(job,dateToDayKey(prior),today)){
+        const key=occurrenceKey(String(job._id),day);
+        if(ctx.occurrences.some(o=>o._id===key))continue;
+        const o=createOccurrence(job,day),span=occurrenceSpan(o);
+        if(span.start<now&&span.end>now){
+          await MissionOccurrences.create([o],{session});ctx.occurrences.push(o);
+        }
+      }
+      for(const o of ctx.occurrences.filter(o=>ids.has(o.missionId)&&!o.cancelled)){
+        const span=occurrenceSpan(o);
+        if(span.start>=now){
+          await MissionOccurrences.updateOne({_id:o._id},{$set:{cancelled:true}},{session});
+        }else if(span.end>now){
+          await MissionOccurrences.updateOne({_id:o._id},{$set:{plannedEndAt:at,endHour:localClock(now)},$push:{revisions:{at,previousStartAt:o.plannedStartAt,previousEndAt:o.plannedEndAt,minMembers:o.minMembers,maxMembers:o.maxMembers}}},{session});
+        }
+      }
+      await Missions.updateMany({_id:{$in:[...ids]}},{$set:{stoppedAt:at}},{session});
+      return targets.length;
+    });
+  }finally{await session.endSession();}
 }

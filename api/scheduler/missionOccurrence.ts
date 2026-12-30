@@ -1,4 +1,4 @@
-import { restRules } from './livePlanning.ts';
+import { restRules, localClock } from './livePlanning.ts';
 import { makeAssignmentTimeline } from './assignmentTimeline.ts';
 import type { SchedulerJob, StoredJob } from './types.ts';
 
@@ -23,6 +23,7 @@ export type MissionOccurrence = {
   preferLastPatrol: boolean
   plannedStartAt: Date
   plannedEndAt: Date
+  cancelled?: boolean
 };
 
 export function occurrenceKey(missionId: string, day: string): string {
@@ -40,20 +41,23 @@ export function createOccurrence(job: StoredJob, day: string): MissionOccurrence
     startHour: job.startHour, endHour: job.endHour, requireBreak: job.requireBreak !== false,
     restBeforeHours:job.restBeforeHours, restAfterHours:job.restAfterHours, restAdvisory:job.restAdvisory,
   });
+  const startAt=job.plannedStartAt??timeline.startAt, originalEnd=job.plannedEndAt??timeline.endAt;
+  const stopped=job.stoppedAt?new Date(job.stoppedAt):undefined;
+  const endAt=stopped&&stopped>startAt&&stopped<originalEnd?stopped:originalEnd;
   return {
     _id: occurrenceKey(missionId, day), missionId, day, name: job.name,
-    fairnessJobId: timeline.fairnessJobId, startHour: timeline.startHour, endHour: timeline.endHour,
+    fairnessJobId: timeline.fairnessJobId, startHour: timeline.startHour, endHour: endAt===originalEnd?timeline.endHour:localClock(endAt.getTime()),
     minMembers, maxMembers, minRank: job.minRank, maxRank: job.maxRank,
     qualifications: [...(job.qualifications ?? [])], requireBreak: timeline.requireBreak,
     ...restRules(job),
-    preferLastPatrol: job.preferLastPatrol === true, plannedStartAt: job.plannedStartAt ?? timeline.startAt, plannedEndAt: job.plannedEndAt ?? timeline.endAt,
+    preferLastPatrol: job.preferLastPatrol === true, plannedStartAt:startAt,plannedEndAt:endAt,
   };
 }
 
 export function storedJobForOccurrence(occurrence: MissionOccurrence): StoredJob {
   return {
     _id: occurrence.missionId, name: occurrence.name, jobId: occurrence.fairnessJobId,
-    days: [occurrence.day], startHour: occurrence.startHour, endHour: occurrence.endHour,
+    days: occurrence.cancelled?[]:[occurrence.day], cancelled:occurrence.cancelled, startHour: occurrence.startHour, endHour: occurrence.endHour,
     minMembers: occurrence.minMembers, maxMembers: occurrence.maxMembers,
     minRank: occurrence.minRank, maxRank: occurrence.maxRank,
     qualifications: [...occurrence.qualifications], requireBreak: occurrence.requireBreak,
@@ -82,7 +86,7 @@ export function effectiveSchedulerJobs(templates: readonly SchedulerJob[], occur
   const remaining = templates.map(job => ({
     ...job, days: job.days.filter(day => !materialized.has(occurrenceKey(job.id, day))),
   }));
-  return [...remaining, ...occurrences.map(occurrenceSchedulerJob)];
+  return [...remaining, ...occurrences.filter(o=>!o.cancelled).map(occurrenceSchedulerJob)];
 }
 
 export function resolveStoredJob(templates: readonly StoredJob[], occurrences: readonly MissionOccurrence[], missionId: string, day: string): StoredJob | undefined {

@@ -1,4 +1,4 @@
-import { WEEKDAY_LABELS, type MissionRecord } from '@shared/systemTypes.tsx'
+import { WEEKDAY_LABELS, OPEN_ENDED_DATE, type MissionRecord } from '@shared/systemTypes.tsx'
 
 function showDate(value: string): string {
   const [year, month, day] = value.split('-')
@@ -8,13 +8,11 @@ function showDate(value: string): string {
 
 export function JobCard({
   job,
-  roleName,
   selected = false,
   open = false,
   onSelect,
 }: {
   job: MissionRecord
-  roleName: string
   selected?: boolean
   open?: boolean
   onSelect: () => void
@@ -46,7 +44,7 @@ export function JobCard({
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="shrink-0 font-medium text-emerald-700">מידע</span>
-              <span className="whitespace-nowrap" dir="ltr">{showDate(job.startDate)} – {showDate(job.endDate)}</span>
+              <span className="whitespace-nowrap" dir="ltr">{showDate(job.startDate)} – {job.stoppedAt?'הופסקה':job.endDate===OPEN_ENDED_DATE?'ללא תאריך סיום':showDate(job.endDate)}</span>
             </div>
             <div className="flex items-start justify-between gap-2">
               <span className="shrink-0 font-medium text-emerald-700">שיבוץ</span>
@@ -58,8 +56,7 @@ export function JobCard({
           </div>
         ) : (
           <div className="mt-2 min-w-0">
-            <p className="m-0 text-[11px] font-medium text-emerald-700">תפקיד</p>
-            <p className="m-0 truncate text-sm text-emerald-950">{roleName || 'ללא תפקיד'}</p>
+            <p className="m-0 text-xs font-medium text-emerald-700">{job.stoppedAt?'הופסקה · נשמרה בהיסטוריה':job.endDate===OPEN_ENDED_DATE?'עד להודעה חדשה':'עד ' + showDate(job.endDate)}</p>
           </div>
         )}
       </button>

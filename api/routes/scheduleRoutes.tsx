@@ -106,7 +106,7 @@ const toSchedulerJob = (mission: MissionLean): SchedulerJob => {
     id: String(mission._id),
     name: mission.name,
     fairnessJobId: mission.jobId,
-    days: scheduledDays(mission),
+    days: mission.stoppedAt ? [] : scheduledDays(mission),
     minMembers: memberCounts(mission)?.minMembers ?? 1,
     startHour: mission.startHour,
     endHour: mission.endHour,

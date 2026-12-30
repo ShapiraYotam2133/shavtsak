@@ -90,6 +90,8 @@ export type StoredJob = {
   jobId?: string
   startDate?: string
   endDate?: string
+  stoppedAt?: Date | string
+  cancelled?: boolean
   weekdays?: number[]
   days?: string[]
   startHour: string

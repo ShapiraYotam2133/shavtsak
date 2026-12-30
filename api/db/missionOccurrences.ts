@@ -24,6 +24,7 @@ const schema = new Schema<MissionOccurrence>({
   preferLastPatrol: { type: Boolean, default: false },
   plannedStartAt: { type: Date, required: true },
   plannedEndAt: { type: Date, required: true },
+  cancelled: {type:Boolean,default:false},
 }, { collection: 'missionOccurrences' });
 
 export const MissionOccurrences = model<MissionOccurrence>('MissionOccurrences', schema);

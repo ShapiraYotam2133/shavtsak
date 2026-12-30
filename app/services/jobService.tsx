@@ -17,12 +17,12 @@ export const listRanks = (): Promise<RankRecord[]> => {
 }
 
 // Create a new job
-export const createJob = (job: Omit<MissionRecord, 'id'>): Promise<MissionRecord> => {
+export const createJob = (job: Omit<MissionRecord, 'id' | 'jobId'> & {jobId?:string}): Promise<MissionRecord> => {
   return request<MissionRecord>('/missions', { method: 'POST', body: JSON.stringify(job) })
 }
 
 // Update a job by id
-export const updateJob = (id: string, job: Omit<MissionRecord, 'id'>): Promise<MissionRecord> => {
+export const updateJob = (id: string, job: Omit<MissionRecord, 'id' | 'jobId'> & {jobId?:string}): Promise<MissionRecord> => {
   return request<MissionRecord>(`/missions/${id}`, { method: 'PUT', body: JSON.stringify(job) })
 }
 
@@ -33,4 +33,6 @@ export const deleteJob = (id: string): Promise<void> => {
 
 export const createJobCategory = (name:string):Promise<import('@shared/systemTypes.tsx').JobRecord> => request('/missions/categories',{method:'POST',body:JSON.stringify({name})})
 
-export const createMissionSeries = (job: Omit<MissionRecord, 'id'>): Promise<MissionRecord[]> => request('/missions/series',{method:'POST',body:JSON.stringify(job)})
+export const createMissionSeries = (job: Omit<MissionRecord, 'id' | 'jobId'> & {jobId?:string}): Promise<MissionRecord[]> => request('/missions/series',{method:'POST',body:JSON.stringify(job)})
+
+export const stopJobSeries = (id:string):Promise<{stopped:number}> => request('/missions/'+encodeURIComponent(id)+'/stop',{method:'POST'})

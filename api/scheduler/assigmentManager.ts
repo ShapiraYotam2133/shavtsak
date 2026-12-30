@@ -31,7 +31,7 @@ export class AssignmentManager {
     const context = await AssignmentManager.loadContext();
     const job = resolveStoredJob(context.jobs, context.occurrences, input.jobId, input.day);
     if (!job) throw new AssignmentEditError(404, 'mission_missing', 'המשימה לא נמצאה');
-    if (!scheduledDays(job).includes(input.day)) throw new AssignmentEditError(400, 'mission_day', 'המשימה לא רצה ביום זה');
+    if (!scheduledDays(job,input.day,input.day).includes(input.day)) throw new AssignmentEditError(400, 'mission_day', 'המשימה לא רצה ביום זה');
     const user = context.users.find((item) => item.name === input.memberId);
     if (!user) throw new AssignmentEditError(404, 'user_missing', 'המשתמש לא נמצא');
     const member = AssignmentManager.toMember(user, context.rankIds);
@@ -70,7 +70,7 @@ export class AssignmentManager {
     const day = AssignmentManager.assignmentDay(current);
     const job = resolveStoredJob(context.jobs, context.occurrences, current.jobId, day);
     if (!job) throw new AssignmentEditError(404, 'mission_missing', 'המשימה לא נמצאה');
-    if (!day || !scheduledDays(job).includes(day)) throw new AssignmentEditError(400, 'mission_day', 'המשימה לא רצה ביום זה');
+    if (!day || !scheduledDays(job,day,day).includes(day)) throw new AssignmentEditError(400, 'mission_day', 'המשימה לא רצה ביום זה');
     AssignmentManager.assertNotStarted(current, job, day);
     const user = context.users.find((item) => item.name === memberId);
     if (!user) throw new AssignmentEditError(404, 'user_missing', 'המשתמש לא נמצא');
@@ -106,7 +106,7 @@ export class AssignmentManager {
     const day = AssignmentManager.assignmentDay(current);
     const job = resolveStoredJob(context.jobs, context.occurrences, current.jobId, day);
     if (!job) throw new AssignmentEditError(404, 'mission_missing', 'המשימה לא נמצאה');
-    if (!day || !scheduledDays(job).includes(day)) throw new AssignmentEditError(400, 'mission_day', 'המשימה לא רצה ביום זה');
+    if (!day || !scheduledDays(job,day,day).includes(day)) throw new AssignmentEditError(400, 'mission_day', 'המשימה לא רצה ביום זה');
     AssignmentManager.assertNotStarted(current, job, day);
     const user = context.users.find((item) => item.name === current.memberId);
     if (!user) throw new AssignmentEditError(404, 'user_missing', 'המשתמש לא נמצא');
@@ -142,7 +142,7 @@ export class AssignmentManager {
     }
     const job = resolveStoredJob(context.jobs, context.occurrences, jobId, day);
     if (!job) throw new AssignmentEditError(404, 'mission_missing', 'המשימה לא נמצאה');
-    if (!day || !scheduledDays(job).includes(day)) throw new AssignmentEditError(400, 'mission_day', 'המשימה לא רצה ביום זה');
+    if (!day || !scheduledDays(job,day,day).includes(day)) throw new AssignmentEditError(400, 'mission_day', 'המשימה לא רצה ביום זה');
     const taken = roster ? [] : AssignmentManager.seated(context, jobId, day, assignmentId);
     const full = !roster && !assignmentId && taken.length >= AssignmentManager.seats(job);
     const blocked: string[] = [];

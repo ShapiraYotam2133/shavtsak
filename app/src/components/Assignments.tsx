@@ -361,11 +361,6 @@ export function Assignments() {
   const [blockedNames, setBlockedNames] = useState<string[]>([])
   const [templates, setJobs] = useState<MissionRecord[]>([])
   const [occurrences,setOccurrences]=useState<MissionOccurrenceRecord[]>([])
-  const jobs=useMemo(()=>{
-    const keys=new Set(occurrences.map(o=>o.missionId+'|'+o.day));
-    const untouched=templates.flatMap(m=>scheduledDays(m).filter(day=>!keys.has(m.id+'|'+day)).map(day=>({...m,startDate:day,endDate:day,weekdays:[new Date(day+'T12:00:00').getDay() as Weekday]})));
-    return [...untouched,...occurrences.map(o=>({...o,id:o.missionId,jobId:o.fairnessJobId,startDate:o.day,endDate:o.day,weekdays:[new Date(o.day+'T12:00:00').getDay() as Weekday]}))];
-  },[templates,occurrences])
   const [now, setNow] = useState(() => new Date())
   const [windowOffset, setWindowOffset] = useState(0)
   const [selectedDay, setSelectedDay] = useState(() => dateKey(startOfToday()))
@@ -388,6 +383,11 @@ export function Assignments() {
   const todayKey = dateKey(today)
   const windowStart = shiftDate(todayKey, windowOffset)
   const windowDays = [0, 1].map((offset) => shiftDate(windowStart, offset))
+  const jobs=useMemo(()=>{
+    const keys=new Set(occurrences.map(o=>o.missionId+'|'+o.day));
+    const untouched=templates.flatMap(m=>scheduledDays(m,undefined,shiftDate(windowStart,1)>shiftDate(todayKey,7)?shiftDate(windowStart,1):shiftDate(todayKey,7)).filter(day=>!keys.has(m.id+'|'+day)).map(day=>({...m,startDate:day,endDate:day,weekdays:[new Date(day+'T12:00:00').getDay() as Weekday]})));
+    return [...untouched,...occurrences.filter(o=>!o.cancelled).map(o=>({...o,id:o.missionId,jobId:o.fairnessJobId,startDate:o.day,endDate:o.day,weekdays:[new Date(o.day+'T12:00:00').getDay() as Weekday]}))];
+  },[templates,occurrences,windowStart,todayKey])
   const bars = missionBars(jobs, windowStart)
   const laneCount = bars.reduce((count, bar) => Math.max(count, bar.lane + 1), 0)
   const nowMinutes = dayDistance(dateKey(now), windowStart) * DAY_MINUTES + now.getHours() * 60 + now.getMinutes()

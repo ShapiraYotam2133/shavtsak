@@ -111,6 +111,8 @@ export const WEEKDAY_LABELS: Record<Weekday, string> = {
     6: 'ש׳',
 }
 
+export const OPEN_ENDED_DATE = '9999-12-31'
+
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 
 function realDate(value: string): Date | null {
@@ -146,11 +148,24 @@ export function scheduledDays(job: {
     endDate?: string
     weekdays?: readonly number[]
     days?: readonly string[]
-}): string[] {
+    stoppedAt?: string | Date
+    startHour?: string
+}, from?: string, through?: string): string[] {
+    let days: string[]
     if (job.startDate && job.endDate && job.weekdays && job.weekdays.length > 0) {
-        return datesInRange(job.startDate, job.endDate, job.weekdays)
+        const start = from && from > job.startDate ? from : job.startDate
+        // Open-ended definitions are expanded only to a finite horizon, never to the sentinel date.
+        const horizon = new Date()
+        horizon.setDate(horizon.getDate() + 7)
+        const localHorizon = String(horizon.getFullYear())+'-'+String(horizon.getMonth()+1).padStart(2,'0')+'-'+String(horizon.getDate()).padStart(2,'0')
+        const end = through && through < job.endDate ? through : job.endDate === OPEN_ENDED_DATE ? through ?? localHorizon : job.endDate
+        days = datesInRange(start, end, job.weekdays)
+    } else days = (job.days ?? []).filter(day => realDate(day) && (!from || day >= from) && (!through || day <= through)).sort()
+    if(job.stoppedAt && job.startHour){
+        const stop = new Date(job.stoppedAt).getTime()
+        days=days.filter(day=>new Date(day+'T'+job.startHour).getTime()<stop)
     }
-    return (job.days ?? []).filter((day) => realDate(day)).sort()
+    return days
 }
 
 export function jobCalendar(job: {
@@ -203,6 +218,7 @@ export type MissionRecord = {
     requireBreak: boolean
     plannedStartAt?: string
     plannedEndAt?: string
+    stoppedAt?: string
     restBeforeHours?: number
     restAfterHours?: number
     restAdvisory?: boolean
@@ -324,6 +340,7 @@ export type MissionOccurrenceRecord = {
     preferLastPatrol: boolean
     plannedStartAt: string
     plannedEndAt: string
+    cancelled?: boolean
     restBeforeHours?: number
     restAfterHours?: number
     restAdvisory?: boolean

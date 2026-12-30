@@ -249,3 +249,24 @@ assignments. Every shift shares the same category, rank range, qualifications, a
 rest settings. It is limited to all seven weekdays and whole-day subdivisions
 of one to twelve hours; mixed-role requirements and conditional linked work are not
 part of this series workflow.
+
+### Open-ended mission definitions and stopping
+
+A mission may use an implicit category (the API finds or creates a fairness job
+with its name). Existing explicit category ids remain supported, and edits that
+keep the same name retain the old category. A renamed mission creates or resolves
+its new category; old assignment snapshots remain in their original categories.
+
+An empty start date defaults to the server calendar's today, and an empty end
+date is stored as the open-ended sentinel `9999-12-31`. Recurrence expansion
+uses a finite horizon for the sentinel; callers checking specific dates pass
+an explicit date range. Dates are still available for planned one-time work and
+past imports. The UI shows the open-ended interval as “until further notice.”
+
+Stopping a selected definition stops all active definitions with the same name
+and fairness category. This is an explicit transaction. The definition is
+retained with a stop timestamp, historical rows are retained, future rows and
+occurrences are marked cancelled, and active planned spans are shortened at the
+stop timestamp. A stop does not infer actual attendance. Cancelled occurrences
+remain materialized keys but cannot generate new work. Stopped definitions are
+hidden by default on the mission screen and cannot be reopened by editing.

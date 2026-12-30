@@ -16,7 +16,7 @@ export function localDateTime(d:Date):string {
 }
 
 export function missionInterval(mission:MissionRecord,day:string):{start:string;end:string}|null {
-  if(!scheduledDays(mission).includes(day))return null
+  if(!scheduledDays(mission,day,day).includes(day))return null
   if(mission.plannedStartAt&&mission.plannedEndAt){
     const start=localDateTime(new Date(mission.plannedStartAt)),end=localDateTime(new Date(mission.plannedEndAt))
     return validInterval(start,end)?{start,end}:null

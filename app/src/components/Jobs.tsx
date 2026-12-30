@@ -3,13 +3,12 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
   WEEKDAYS,
   WEEKDAY_LABELS,
-  type JobRecord,
+  OPEN_ENDED_DATE,
   type MissionRecord,
   type QualificationRecord,
   type RankRecord,
   type Weekday,
 } from '@shared/systemTypes.tsx'
-import { getFairnessTable } from '../../services/scheduleService.tsx'
 import { useBarActions, type BarAction } from './ActionBar.tsx'
 import { Button } from './ButtonComponent.tsx'
 import { DateComponent } from './DateComponent.tsx'
@@ -18,7 +17,7 @@ import { Loader } from './Loader.tsx'
 import { PopupComponent } from './PopupComponent.tsx'
 import { TimeSwipe } from './TimeSwipe.tsx'
 import { expandDailyShifts } from '@shared/shiftSeries.ts'
-import { createMissionSeries, createJobCategory, createJob, deleteJob, listJobs, listQualifications, listRanks, updateJob } from '../../services/jobService.tsx'
+import { createMissionSeries, createJob, stopJobSeries, listJobs, listQualifications, listRanks, updateJob } from '../../services/jobService.tsx'
 
 const fieldClass = 'rounded-2xl border border-emerald-200 bg-white px-4 py-3 text-base text-emerald-950 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100'
 
@@ -29,7 +28,6 @@ function choiceClass(selected: boolean): string {
 
 export function Jobs() {
   const [jobs, setJobs] = useState<MissionRecord[] | null>(null)
-  const [roles, setRoles] = useState<JobRecord[]>([])
   const [ranks, setRanks] = useState<RankRecord[]>([])
   const [catalog, setCatalog] = useState<QualificationRecord[]>([])
   const [message, setMessage] = useState<string | null>(null)
@@ -42,10 +40,10 @@ export function Jobs() {
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState<{ text: string, tone: 'ok' | 'error' } | null>(null)
   const [name, setName] = useState('')
-  const [jobId, setJobId] = useState('')
-  const [newRole,setNewRole]=useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
+  const [advancedDates,setAdvancedDates]=useState(false)
+  const [showStopped,setShowStopped]=useState(false)
   const [weekdays, setWeekdays] = useState<Weekday[]>([...WEEKDAYS])
   const [minMembers, setMinMembers] = useState('1')
   const [maxMembers, setMaxMembers] = useState('1')
@@ -64,16 +62,14 @@ export function Jobs() {
 
   const load = useCallback(async () => {
     try {
-      const [nextJobs, nextCatalog, nextRanks, nextRoles] = await Promise.all([
+      const [nextJobs, nextCatalog, nextRanks] = await Promise.all([
         listJobs(),
         listQualifications(),
         listRanks(),
-        getFairnessTable().then((table) => table.jobs).catch(() => [] as JobRecord[]),
       ])
       setJobs(nextJobs)
       setCatalog(nextCatalog)
       setRanks(nextRanks)
-      setRoles(nextRoles)
       setMinRank((current) => current || nextRanks[0]?.name || '')
       setMaxRank((current) => current || nextRanks[nextRanks.length - 1]?.name || nextRanks[0]?.name || '')
       setMessage(null)
@@ -88,9 +84,9 @@ export function Jobs() {
 
   const resetForm = () => {
     setName('')
-    setJobId('')
     setStartDate('')
     setEndDate('')
+    setAdvancedDates(false)
     setWeekdays([...WEEKDAYS])
     setMinMembers('1')
     setMaxMembers('1')
@@ -120,9 +116,9 @@ export function Jobs() {
 
   const openEdit = (job: MissionRecord) => {
     setName(job.name)
-    setJobId(job.jobId)
     setStartDate(job.startDate)
-    setEndDate(job.endDate)
+    setEndDate(job.endDate===OPEN_ENDED_DATE?'':job.endDate)
+    setAdvancedDates(true)
     setWeekdays(WEEKDAYS.filter((day) => job.weekdays.includes(day)))
     setMinMembers(String(job.minMembers))
     setMaxMembers(String(job.maxMembers))
@@ -178,15 +174,7 @@ export function Jobs() {
       setFormError('שם חסר')
       return
     }
-    if (jobId.trim() === '') {
-      setFormError('תפקיד חסר')
-      return
-    }
-    if (startDate === '' || endDate === '') {
-      setFormError('תקופה חסרה')
-      return
-    }
-    if (endDate < startDate) {
+    if (startDate && endDate && endDate < startDate) {
       setFormError('תאריך הסיום לפני תאריך ההתחלה')
       return
     }
@@ -207,7 +195,6 @@ export function Jobs() {
     if([restBefore,restAfter].some(v=>v.trim()===''||!Number.isFinite(Number(v))||Number(v)<0||Number(v)>72)){setFormError('שעות המנוחה חייבות להיות בין 0 ל־72');return}
     const payload = {
       name: name.trim(),
-      jobId: jobId.trim(),
       startDate,
       endDate,
       weekdays: WEEKDAYS.filter((day) => weekdays.includes(day)),
@@ -240,20 +227,21 @@ export function Jobs() {
 
   const confirmDelete = async () => {
     if (pending || selected.size === 0) return
-    const ids = (jobs ?? []).filter((job) => selected.has(job.id)).map((job) => job.id)
+    const chosenJobs=(jobs??[]).filter(job=>selected.has(job.id)&&!job.stoppedAt)
+    const ids=[...new Map(chosenJobs.map(job=>[JSON.stringify([job.name,job.jobId]),job.id])).values()]
     if (ids.length === 0) return
     setPending(true)
     setNotice(null)
     const removed: string[] = []
     try {
       for (const id of ids) {
-        await deleteJob(id)
+        await stopJobSeries(id)
         removed.push(id)
       }
       setDeleteStep(0)
       setSelecting(false)
     } catch (error) {
-      setNotice({ text: error instanceof Error ? error.message : 'המחיקה נכשלה', tone: 'error' })
+      setNotice({ text: error instanceof Error ? error.message : 'הפסקת המשימה נכשלה', tone: 'error' })
     } finally {
       setSelected((current) => {
         const next = new Set(current)
@@ -270,7 +258,7 @@ export function Jobs() {
     }
   }
 
-  const deleteQuestion = selected.size === 1 ? 'למחוק משימה אחת?' : `למחוק ${selected.size} משימות?`
+  const deleteQuestion = 'להפסיק את כל המשמרות של סוגי המשימה שנבחרו מעכשיו? שיבוצים עתידיים יבוטלו; הפעילים יקוצרו וההיסטוריה תישמר.'
   const chosen = jobs?.find((job) => selected.has(job.id))
   const editingMission = editing !== null && editing !== 'new'
   const actions: BarAction[] = [
@@ -301,19 +289,19 @@ export function Jobs() {
       label: 'עדכון',
       icon: faPen,
       tone: editingMission || selected.size === 1 ? 'primary' : 'muted',
-      disabled: pending || selected.size !== 1,
+      disabled: pending || selected.size !== 1 || !!chosen?.stoppedAt,
       pressed: editingMission,
       onClick: () => {
-        if (!chosen || selected.size !== 1) return
+        if (!chosen || chosen.stoppedAt || selected.size !== 1) return
         openEdit(chosen)
       },
     },
     {
       key: 'delete',
-      label: pending && deleteStep > 0 ? 'מוחק...' : 'מחיקה',
+      label: pending && deleteStep > 0 ? 'מפסיק...' : 'הפסקה',
       icon: faTrash,
       tone: 'danger',
-      disabled: selected.size === 0 || pending,
+      disabled: !jobs?.some(job=>selected.has(job.id)&&!job.stoppedAt) || pending,
       pressed: deleteStep > 0,
       onClick: () => {
         setNotice(null)
@@ -327,7 +315,7 @@ export function Jobs() {
         <div className="mb-2 flex flex-col gap-1 px-2 text-center">
           <p className="m-0 text-[11px] text-emerald-900">{deleteQuestion}</p>
           <div className="flex gap-2">
-            <button type="button" disabled={pending} onClick={() => { void confirmDelete() }} className="flex-1 rounded-xl bg-red-600 px-2 py-1.5 text-xs font-medium text-white disabled:opacity-50">{pending ? 'מוחק...' : 'אישור מחיקה'}</button>
+            <button type="button" disabled={pending} onClick={() => { void confirmDelete() }} className="flex-1 rounded-xl bg-red-600 px-2 py-1.5 text-xs font-medium text-white disabled:opacity-50">{pending ? 'מפסיק...' : 'אישור הפסקה'}</button>
             <button type="button" disabled={pending} onClick={() => setDeleteStep(0)} className="flex-1 rounded-xl bg-stone-200 px-2 py-1.5 text-xs font-medium text-stone-700 disabled:opacity-50">ביטול</button>
           </div>
         </div>
@@ -346,16 +334,16 @@ export function Jobs() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {message && <p className="m-0 shrink-0 text-sm font-medium text-red-700">{message}</p>}
+      <label className="text-sm flex gap-2"><input type="checkbox" checked={showStopped} onChange={e=>setShowStopped(e.target.checked)}/> הצגת משימות שהופסקו</label>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      {jobs.length === 0 ? (
+      {jobs.filter(job=>showStopped||!job.stoppedAt).length === 0 ? (
         <p className="m-0 text-sm text-emerald-800">אין משימות</p>
       ) : (
         <ul className="grid grid-cols-4 items-start gap-3">
-          {jobs.map((job) => (
+          {jobs.filter(job=>showStopped||!job.stoppedAt).map((job) => (
             <JobCard
               key={job.id}
               job={job}
-              roleName={roles.find((role) => role.id === job.jobId)?.name ?? ''}
               selected={selected.has(job.id)}
               open={infoId === job.id}
               onSelect={() => choose(job.id)}
@@ -372,25 +360,14 @@ export function Jobs() {
             שם
             <input className={fieldClass} value={name} onChange={(event) => setName(event.target.value)} disabled={pending} />
           </label>
-          <label className="flex flex-col gap-2 text-sm font-medium text-emerald-900">
-            תפקיד
-            <select className={fieldClass} value={jobId} onChange={(event) => setJobId(event.target.value)} disabled={pending}>
-              <option value="">בחירה</option>
-              {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
-            </select><div className="flex gap-2">
-              <input className={fieldClass} placeholder="שם תפקיד חדש" value={newRole} onChange={e=>setNewRole(e.target.value)} disabled={pending}/>
-              <button className="shrink-0 rounded-xl border px-2" type="button" disabled={pending||!newRole.trim()} onClick={async()=>{setPending(true);try{const role=await createJobCategory(newRole);setRoles(old=>old.some(r=>r.id===role.id)?old:[...old,role]);setJobId(role.id);setNewRole('')}catch(e){setFormError(e instanceof Error?e.message:'יצירת תפקיד נכשלה')}finally{setPending(false)}}}>הוסף תפקיד</button>
-            </div>
-          </label>
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-2 text-sm font-medium text-emerald-900">
-              מתאריך
-              <DateComponent value={startDate} disabled={pending} onChange={setStartDate} />
-            </div>
-            <div className="flex flex-col gap-2 text-sm font-medium text-emerald-900">
-              עד
-              <DateComponent value={endDate} disabled={pending} onChange={setEndDate} />
-            </div>
+          <div className="rounded-xl bg-emerald-50 p-3 text-sm">
+            <p>{editing==='new'&&!advancedDates?'המשימה תתחיל היום ותימשך עד להודעה חדשה.':'תקופת המשימה'}</p>
+            <button type="button" className="underline text-emerald-700" onClick={()=>setAdvancedDates(!advancedDates)}>{advancedDates?'הסתרת תאריכים':'הגדרת תאריך התחלה / סיום (אופציונלי)'}</button>
+            {advancedDates&&<div className="mt-2 flex flex-col gap-3">
+              <div>מתאריך (ריק = היום)<DateComponent value={startDate} disabled={pending} onChange={setStartDate}/></div>
+              <div>עד (ריק = ללא תאריך סיום)<DateComponent value={endDate} disabled={pending} onChange={setEndDate}/></div>
+              {endDate&&<button type="button" className="underline" onClick={()=>setEndDate('')}>ללא תאריך סיום</button>}
+            </div>}
           </div>
           <fieldset className="flex flex-col gap-2 border-0 p-0">
             <legend className="text-sm font-medium text-emerald-900">ימים</legend>

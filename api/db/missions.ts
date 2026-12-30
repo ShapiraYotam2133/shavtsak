@@ -9,6 +9,7 @@ export type MissionDocument = {
   jobId: string
   startDate: string
   endDate: string
+  stoppedAt?: Date
   weekdays: Weekday[]
   requiredMembers: number
   minMembers: number
@@ -200,6 +201,7 @@ const missions = new Schema<MissionDocument>({
   jobId: { type: String, required: true },
   startDate: { type: String, required: true },
   endDate: { type: String, required: true },
+  stoppedAt: {type:Date},
   weekdays: {
     type: [Number],
     required: true,

@@ -117,13 +117,13 @@ export function ScheduleImportEditor({people,missions,day,onClose,onSaved}:{peop
         <label className="text-sm">משימה לכל התא (אופציונלי)
           <select className={field} disabled={busy} value="" onChange={e=>{if(e.target.value)cellMission(selected.indices,e.target.value)}}>
             <option value="">בחר משימה לכל השמות בתא</option>
-            {missions.filter(m=>selected.indices.every(i=>scheduledDays(m).includes(rows[i].day))).map((m,i)=><option key={m.id+'-'+i} value={m.id}>{missionLabel(m)}</option>)}
+            {missions.filter(m=>selected.indices.every(i=>scheduledDays(m,rows[i].day,rows[i].day).includes(rows[i].day))).map((m,i)=><option key={m.id+'-'+i} value={m.id}>{missionLabel(m)}</option>)}
           </select>
         </label>
         {selected.indices.map(i=><div key={i} className="mt-2 grid grid-cols-[1fr_1fr_auto] items-center gap-2">
-          <div><span className="block text-xs text-stone-600">{rows[i].person?'זוהה: '+rows[i].person:(missions.find(m=>m.id===rows[i].missionId&&scheduledDays(m).includes(rows[i].day))?.minRank||'בחירת עובד')}</span>
+          <div><span className="block text-xs text-stone-600">{rows[i].person?'זוהה: '+rows[i].person:(missions.find(m=>m.id===rows[i].missionId&&scheduledDays(m,rows[i].day,rows[i].day).includes(rows[i].day))?.minRank||'בחירת עובד')}</span>
             <input className={field} list="import-people" disabled={busy} placeholder="הקלידו שם" value={rows[i].memberId} onChange={e=>change(i,{memberId:e.target.value})}/></div>
-          <div><span className="block text-xs text-stone-600">משימה</span><select className={field} disabled={busy} value={rows[i].missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{missions.filter(m=>scheduledDays(m).includes(rows[i].day)).map((m,j)=><option key={m.id+'-'+j} value={m.id}>{missionLabel(m)}</option>)}</select></div>
+          <div><span className="block text-xs text-stone-600">משימה</span><select className={field} disabled={busy} value={rows[i].missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{missions.filter(m=>scheduledDays(m,rows[i].day,rows[i].day).includes(rows[i].day)).map((m,j)=><option key={m.id+'-'+j} value={m.id}>{missionLabel(m)}</option>)}</select></div>
           <button disabled={busy} aria-label="הסרת עובד" onClick={()=>remove(i)}>×</button>
           {preview?.rows[resultIndices.indexOf(i)]?.message&&<p className="col-span-3 text-xs">{preview.rows[resultIndices.indexOf(i)].message}</p>}
         </div>)}
@@ -133,7 +133,7 @@ export function ScheduleImportEditor({people,missions,day,onClose,onSaved}:{peop
       {view==='list'&&
 <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm"><thead><tr>{['מקור','משימה','יום המשימה','משתמש','התחלה','סיום','בדיקה',''].map((x,i)=><th key={i}>{x}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i} className="border-t border-emerald-100">
       <td className="max-w-36 break-words">{r.task}<br/>{r.person}</td>
-      <td><select className={field} disabled={busy} value={r.missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{missions.filter(m=>scheduledDays(m).includes(r.day)).map(m=><option key={m.id} value={m.id}>{missionLabel(m)}</option>)}</select></td>
+      <td><select className={field} disabled={busy} value={r.missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{missions.filter(m=>scheduledDays(m,r.day,r.day).includes(r.day)).map(m=><option key={m.id} value={m.id}>{missionLabel(m)}</option>)}</select></td>
       <td><input className={field} type="date" disabled={busy} value={r.day} onChange={e=>change(i,{day:e.target.value,missionId:''})}/></td>
       <td><input className={field} list="import-people" disabled={busy} placeholder="חיפוש שם" value={r.memberId} onChange={e=>change(i,{memberId:e.target.value})}/></td>
       <td><input className={field} type="datetime-local" disabled={busy} value={r.start} onChange={e=>change(i,{start:e.target.value})}/></td>
