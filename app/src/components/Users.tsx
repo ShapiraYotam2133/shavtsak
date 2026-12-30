@@ -120,6 +120,7 @@ export function Users() {
     exportLock.current = false
     setImportPhase('downloading')
     try {
+      if (!window.confirm("לייבא משתמשים והכשרות מהקובץ? הכשרות קיימות של המשתמשים שבקובץ יעודכנו.")) { setImportPhase('idle'); return }
       const result = await importUsers(await readFirstSheet(file))
       setNotice({ text: `נוספו ${result.created} · עודכנו ${result.updated}`, tone: 'ok' })
       finishFile('import')
@@ -150,9 +151,10 @@ export function Users() {
     setDeleteStep(0)
     setStatusPhase('downloading')
     try {
+      if (!window.confirm("לעדכן נוכחות וליצור משתמשים חסרים ללא דרגה והכשרה? אם שעת מעבר היום חסרה למשתמש חדש, הוא יסומן כלא זמין היום.")) { statusLock.current = false; setStatusPhase('idle'); return }
       const result = await importStatuses(await readFirstSheet(file))
       await load()
-      setNotice({ text: `עודכנו ${result.updated}`, tone: 'ok' })
+      setNotice({ text: `עודכנו ${result.updated - result.created} · נוספו ${result.created} ללא דרגה והכשרה`, tone: 'ok' })
       setStatusPhase('done')
       if (statusTimer.current !== null) window.clearTimeout(statusTimer.current)
       statusTimer.current = window.setTimeout(() => {

@@ -10,7 +10,6 @@ router.get('/', async (_req, res) => {
   try {
     const qualifications = await Qualifications.find().lean();
     if (!qualifications) sendError(res, 500, 'qualifications_failed', 'טעינת ההכשרות נכשלה');
-    if (qualifications.length === 0) sendError(res, 404, 'qualifications_empty', 'אין הכשרות');
 
     // Map qualifications and sort by name
     const mappedQualifications = qualifications.map((item) => ({

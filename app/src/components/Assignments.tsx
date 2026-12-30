@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { faCalendarPlus, faCalendarXmark, faCheck, faChevronLeft, faChevronRight, faDownload, faFileExport, faPen, faPlus, faTrash, faUsers } from '@fortawesome/free-solid-svg-icons'
+import { faCalendarPlus, faCalendarXmark, faCheck, faChevronLeft, faChevronRight, faDownload, faFileExport, faFileImport, faPen, faPlus, faTrash, faUsers } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 
 import { listJobs } from '../../services/jobService.tsx'
@@ -12,6 +12,7 @@ import { Loader } from './Loader.tsx'
 import { PopupComponent } from './PopupComponent.tsx'
 import { TimeSwipe } from './TimeSwipe.tsx'
 import { LiveAssignmentEditor } from './LiveAssignmentEditor.tsx'
+import { ScheduleImportEditor } from './ScheduleImportEditor.tsx'
 import { SearchBar } from './SearchBar.tsx'
 
 const WINDOW_DAYS = 2
@@ -370,7 +371,7 @@ export function Assignments() {
   const [selectedDay, setSelectedDay] = useState(() => dateKey(startOfToday()))
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null)
-  const [editor, setEditor] = useState<'insert' | 'change' | 'delete' | 'available' | 'live' | 'liveSelect' | null>(null)
+  const [editor, setEditor] = useState<'insert' | 'change' | 'delete' | 'available' | 'live' | 'liveSelect' | 'import' | null>(null)
   const [liveAction,setLiveAction]=useState<'add'|'replace'|'cancel'>('add')
   const [pickedJob, setPickedJob] = useState('')
   const [pickedUsers, setPickedUsers] = useState<string[]>([])
@@ -692,6 +693,7 @@ export function Assignments() {
   const busy = pending || exportPhase === 'downloading'
 
   const actions: BarAction[] = [
+    {key:'import',label:'ייבוא שיבוצים',icon:faFileImport,tone:'primary',disabled:busy,pressed:editor==='import',onClick:()=>setEditor('import')},
     {
       key: 'available',
       label: 'מי פנוי?',
@@ -976,6 +978,7 @@ export function Assignments() {
         })}
       </aside>
 
+      {editor === 'import' && <ScheduleImportEditor people={people} missions={jobs} day={selectedDay} onClose={closeEditor} onSaved={s=>{applySchedule(s);setNotice({text:'שיבוצים יובאו בהצלחה',tone:'ok'})}}/>}
       {editor === 'liveSelect' && (
         <PopupComponent title="בחירת משימה" onClose={closeEditor}>
           <div className="flex flex-col gap-2">{dayMissions.map(mission=>(

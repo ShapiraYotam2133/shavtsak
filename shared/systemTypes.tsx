@@ -93,6 +93,7 @@ export type UserImportResult = {
 }
 
 export type StatusImportResult = {
+  created: number
     updated: number
 }
 

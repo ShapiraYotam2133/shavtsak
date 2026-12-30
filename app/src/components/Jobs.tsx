@@ -17,7 +17,7 @@ import { JobCard } from './cards/JobCard.tsx'
 import { Loader } from './Loader.tsx'
 import { PopupComponent } from './PopupComponent.tsx'
 import { TimeSwipe } from './TimeSwipe.tsx'
-import { createJob, deleteJob, listJobs, listQualifications, listRanks, updateJob } from '../../services/jobService.tsx'
+import { createJobCategory, createJob, deleteJob, listJobs, listQualifications, listRanks, updateJob } from '../../services/jobService.tsx'
 
 const fieldClass = 'rounded-2xl border border-emerald-200 bg-white px-4 py-3 text-base text-emerald-950 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100'
 
@@ -42,6 +42,7 @@ export function Jobs() {
   const [notice, setNotice] = useState<{ text: string, tone: 'ok' | 'error' } | null>(null)
   const [name, setName] = useState('')
   const [jobId, setJobId] = useState('')
+  const [newRole,setNewRole]=useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [weekdays, setWeekdays] = useState<Weekday[]>([...WEEKDAYS])
@@ -369,7 +370,10 @@ export function Jobs() {
             <select className={fieldClass} value={jobId} onChange={(event) => setJobId(event.target.value)} disabled={pending}>
               <option value="">בחירה</option>
               {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
-            </select>
+            </select><div className="flex gap-2">
+              <input className={fieldClass} placeholder="שם תפקיד חדש" value={newRole} onChange={e=>setNewRole(e.target.value)} disabled={pending}/>
+              <button className="shrink-0 rounded-xl border px-2" type="button" disabled={pending||!newRole.trim()} onClick={async()=>{setPending(true);try{const role=await createJobCategory(newRole);setRoles(old=>old.some(r=>r.id===role.id)?old:[...old,role]);setJobId(role.id);setNewRole('')}catch(e){setFormError(e instanceof Error?e.message:'יצירת תפקיד נכשלה')}finally{setPending(false)}}}>הוסף תפקיד</button>
+            </div>
           </label>
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-2 text-sm font-medium text-emerald-900">

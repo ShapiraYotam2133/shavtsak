@@ -1,8 +1,11 @@
 import { Router } from 'express';
 import { Assignments } from '../db/assignments.ts';
 import { Jobs } from '../db/jobs.ts';
+import { Qualifications } from '../db/qualifications.ts';
+import { createHash } from 'node:crypto';
+import mongoose from 'mongoose';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
-import { Users, type UserDocuments } from '../db/users.ts';
+import { Users, type UserDocuments, type UserDocument } from '../db/users.ts';
 import { sendError } from '../globals.ts';
 import { type DirectoryUser, type LaterStatus } from '../../shared/systemTypes.tsx';
 
@@ -161,7 +164,8 @@ router.post('/statuses', async (req, res) => {
   try {
     const selectedFields = 'name status status_hours status_timestamp status_tomorrow status_tomorrow_hours status_day_after_tomorrow status_day_after_tomorrow_hours'
     const users = await Users.find().select(selectedFields).lean();
-    const updates = readStatusRows(req.body?.rows, users);
+    const updates = readStatusRows(req.body?.rows, users, new Date(), req.body?.createMissing === true);
+    const known = new Set(users.map(u => u.name));
     const now = new Date();
 
     // Update the users
@@ -169,6 +173,7 @@ router.post('/statuses', async (req, res) => {
       await Users.bulkWrite(updates.map((item) => ({
         updateOne: {
           filter: { name: item.name },
+          upsert: req.body?.createMissing === true,
           update: {
             $set: {
               status: item.status,
@@ -183,7 +188,7 @@ router.post('/statuses', async (req, res) => {
         },
       })));
     }
-    res.json({ updated: updates.length });
+    res.json({ updated: updates.length, created: updates.filter(u => !known.has(u.name)).length });
   } catch (error) {
     if (error instanceof SheetError) return sendError(res, 400, 'sheet_invalid', error.message);
     sendError(res, 500, 'statuses_failed', 'עדכון הנוכחויות נכשל');
@@ -193,19 +198,32 @@ router.post('/statuses', async (req, res) => {
 // Import users from excel sheet
 router.post('/import', async (req, res) => {
   try {
-    const [people, ranks, jobs] = await Promise.all([
+    const [people, ranks, jobs, qualifications] = await Promise.all([
       Users.find().select('name').lean(),
       MilitaryRanks.find().select('name').lean(),
       Jobs.find().select('name').lean(),
+      Qualifications.find().select('name').lean(),
     ]);
 
     const rankByLabel = new Map(ranks.map((rank) => [normalizeLabel(rank.name), rank.name]));
-    const jobByLabel = new Map(jobs.map((job) => [normalizeLabel(job.name), job.name]));
+    const jobByLabel = new Map([...jobs, ...qualifications].map((job) => [normalizeLabel(job.name), job.name]));
+    const added: string[] = [];
+    const knownQualifications = new Set(qualifications.map(q=>normalizeLabel(q.name)));
+    if (req.body?.createQualifications === true && Array.isArray(req.body?.rows?.[0])) {
+      for (const [i, raw] of req.body.rows[0].entries()) {
+        const label = normalizeLabel(cellText(raw));
+        if (!label || ['חייל','תפקיד','מספר אישי','שם','הערות'].some(x => label.startsWith(x))) continue;
+        if (!knownQualifications.has(label) && req.body.rows.slice(1).some((row: unknown[]) => Array.isArray(row) && markedJob(row[i]))) {
+          const name = jobByLabel.get(label) ?? label;
+          jobByLabel.set(label,name); added.push(name); knownQualifications.add(label);
+        }
+      }
+    }
     const rows = readImportRows(req.body?.rows, rankByLabel, jobByLabel);
     const known = new Set(people.map((person) => person.name));
     let created = 0;
     let updated = 0;
-    const writes = [];
+    const writes: import('mongoose').AnyBulkWriteOperation<UserDocument>[] = [];
     for (const row of rows) {
       if (known.has(row.name)) {
         writes.push({
@@ -223,13 +241,20 @@ router.post('/import', async (req, res) => {
             name: row.name,
             rank: row.rank,
             qualifications: row.qualifications,
+            status:'home',status_hours:0,status_timestamp:null,status_tomorrow:'home',status_tomorrow_hours:0,status_day_after_tomorrow:'home',status_day_after_tomorrow_hours:0,
           },
         },
       });
       known.add(row.name);
       created += 1;
     }
-    if (writes.length > 0) await Users.bulkWrite(writes);
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        for (const name of added) await Qualifications.updateOne({name}, {$setOnInsert:{name,english:'imported-'+createHash('sha256').update(name).digest('hex')}},{upsert:true,session});
+        if (writes.length > 0) await Users.bulkWrite(writes,{session});
+      });
+    } finally { await session.endSession(); }
     res.json({ created, updated });
   } catch (error) {
     if (error instanceof SheetError) return sendError(res, 400, 'sheet_invalid', error.message);
@@ -367,7 +392,7 @@ function hourFromLastReport(person: PreviousStatus, today: Date, status: LaterSt
   return 0;
 }
 
-function readStatusRows(rows: unknown, people: readonly PreviousStatus[], today = new Date()): StatusUpdate[] {
+function readStatusRows(rows: unknown, people: readonly PreviousStatus[], today = new Date(), createMissing = false): StatusUpdate[] {
   if (!Array.isArray(rows) || rows.length === 0 || rows.some((row) => !Array.isArray(row))) {
     // sendError(res, 400, 'sheet_invalid', 'הקובץ אינו תקין');
     throw new SheetError('הקובץ אינו תקין');
@@ -392,7 +417,7 @@ function readStatusRows(rows: unknown, people: readonly PreviousStatus[], today 
     const status = readPresence(todayText, LATER_STATUS, name);
     const statusTomorrow = readPresence(tomorrowText, LATER_STATUS, name);
     const statusAfter = readPresence(afterText, LATER_STATUS, name);
-    const person = byName.get(name);
+    const person = byName.get(name) ?? (createMissing ? { name } : undefined);
     if (!person) // sendError(res, 400, 'user_missing', `${name} אינו קיים`);
       throw new SheetError(`${name} אינו קיים`);
     if (seen.has(person.name)) // sendError(res, 400, 'user_duplicate', `${name} מופיע יותר מפעם אחת`);
@@ -400,7 +425,7 @@ function readStatusRows(rows: unknown, people: readonly PreviousStatus[], today 
     seen.add(person.name);
     updates.push({
       name: person.name,
-      status,
+      status: !byName.has(name) && (status==='go'||status==='return') ? 'home' : status,
       status_hours: hourFromLastReport(person, today, status),
       status_tomorrow: statusTomorrow,
       status_tomorrow_hours: readHour(row[tomorrowHourCol], name, statusTomorrow === 'go' || statusTomorrow === 'return'),
@@ -428,7 +453,7 @@ type UserImportRow = {
 
 function markedJob(value: unknown): boolean {
   const text = cellText(value).toLowerCase();
-  return text === 'v';
+  return ['v','✓','✔','x','כן'].includes(text);
 }
 
 function readImportRows(
@@ -447,7 +472,8 @@ function readImportRows(
   for (let index = 0; index < header.length; index += 1) {
     if (index === nameCol || index === rankCol) continue;
     const label = header[index];
-    if (label === '') continue;
+    if (label === '' || label === 'מספר אישי' || label === 'הערות') continue;
+    if (!jobs.has(normalizeLabel(label)) && !(rows.slice(1) as unknown[][]).some(row=>markedJob(row[index]))) continue;
     const job = jobs.get(normalizeLabel(label));
     if (!job) // sendError(res, 400, 'job_missing', `המשימה ${label} אינה קיימת`);
       throw new SheetError(`המשימה ${label} אינה קיימת`);

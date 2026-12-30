@@ -1,4 +1,4 @@
-import { liveEdit } from '../scheduler/liveOperations.ts';
+import { liveEdit, importCompletedAssignments } from '../scheduler/liveOperations.ts';
 import type { MissionOccurrence } from '../scheduler/missionOccurrence.ts';
 import { Router, type Request, type Response } from 'express';
 import { Assignments, type AssignmentDocument } from '../db/assignments.ts';
@@ -374,6 +374,15 @@ router.get('/fairness', async (_req: Request, res: Response) => {
     console.error(error);
     sendError(res, 500, 'fairness_failed', 'טעינת טבלת הצדק נכשלה');
   }
+});
+
+// Preview and commit use the same validation in independent transactions.
+router.post('/import', async (req: Request,res:Response)=>{
+  try {
+    const apply=req.body?.apply===true;
+    if(apply&&req.body?.confirmed!==true)return sendError(res,400,'confirmation_required','יש לאשר שהעבודה בוצעה בפועל');
+    res.json(await importCompletedAssignments(req.body?.rows,apply));
+  }catch(error){sendAssignmentError(res,error,'ייבוא השיבוצים נכשל; לא נשמר שינוי');}
 });
 
 // All live edits are atomic and return the updated schedule.

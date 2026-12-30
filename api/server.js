@@ -1,4 +1,7 @@
 import path from 'node:path';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { MilitaryRanks } from './db/militaryRanks.ts';
 import express from 'express';
 import cors from 'cors';
 import CONFIG from './config.js';
@@ -15,7 +18,32 @@ import rankRoutes from './routes/rankRoutes.tsx';
 const app = express();
 
 // Middleware
-app.use(cors());
+const accessPassword = process.env.APP_ACCESS_PASSWORD;
+const accessUsername = process.env.APP_ACCESS_USERNAME || 'operator';
+const digest = value => createHash('sha256').update(value).digest();
+app.get('/health', (_req,res) => res.status(200).send('ok'));
+app.use((req,res,next)=>{
+  if(!accessPassword){
+    if(CONFIG.isProduction && req.method==='POST' && ['/api/users/import','/api/users/statuses','/api/schedule/import'].includes(req.path))
+      return sendError(res,403,'access_required','יש להגדיר סיסמת גישה לשרת לפני שימוש בייבוא');
+    return next();
+  }
+  res.set('Cache-Control','no-store');
+  const authorization=req.get('Authorization') || '';
+  let supplied='';
+  if(authorization.startsWith('Basic '))supplied=Buffer.from(authorization.slice(6),'base64').toString('utf8');
+  if(!timingSafeEqual(digest(supplied),digest(accessUsername+':'+accessPassword))){
+    res.set('WWW-Authenticate','Basic realm="Shavtsak", charset="UTF-8"');
+    return res.status(401).send('Authentication required');
+  }
+  if(!['GET','HEAD','OPTIONS'].includes(req.method)){
+    const origin=req.get('Origin');
+    if(req.get('Sec-Fetch-Site')==='cross-site'||(origin&&new URL(origin).host!==req.get('host')))
+      return sendError(res,403,'access_denied','בקשה ממקור לא מורשה');
+  }
+  return next();
+});
+if (!accessPassword) app.use(cors());
 app.use(express.json());
 
 // Serialize mutations in the single API process so scheduler runs and live edits cannot race.
@@ -86,6 +114,11 @@ try {
 
   // Optional, one-time seed of an empty test database. Never touches production data.
   await initializeDemoData();
+  // Bootstrap the existing rank catalog only if it is empty; never seed people or missions.
+  if (!(await MilitaryRanks.exists({}))) {
+    const ranks = JSON.parse(await readFile(new URL('./db/seed/militaryRanks.json', import.meta.url),'utf8'));
+    for (const {_id, ...rank} of ranks) await MilitaryRanks.updateOne({name:rank.name},{$setOnInsert:rank},{upsert:true});
+  }
 
   // Start the HTTP server
   console.log("Starting HTTP server...");

@@ -95,6 +95,16 @@ router.get('/', async (_req, res) => {
   }
 });
 
+// Create a fairness category explicitly; no category is inferred from an uploaded file.
+router.post('/categories', async (req,res) => {
+  const name=typeof req.body?.name==='string'?req.body.name.trim():'';
+  if(!name||name.length>100)return sendError(res,400,'invalid','יש להזין שם תפקיד תקין');
+  try{
+    const job=await Jobs.findOneAndUpdate({name},{$setOnInsert:{name,weight:1}},{upsert:true,returnDocument:'after'});
+    res.json({id:String(job!._id),name:job!.name});
+  }catch(error){sendError(res,500,'category_failed','יצירת התפקיד נכשלה');}
+});
+
 // Create a mission.
 router.post('/', async (req, res) => {
   try {

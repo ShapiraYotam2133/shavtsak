@@ -30,3 +30,5 @@ export const updateJob = (id: string, job: Omit<MissionRecord, 'id'>): Promise<M
 export const deleteJob = (id: string): Promise<void> => {
   return request<void>(`/missions/${id}`, { method: 'DELETE' })
 }
+
+export const createJobCategory = (name:string):Promise<import('@shared/systemTypes.tsx').JobRecord> => request('/missions/categories',{method:'POST',body:JSON.stringify({name})})

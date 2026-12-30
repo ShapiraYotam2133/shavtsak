@@ -3,6 +3,11 @@ import { request } from './api.ts'
 
 export type UserDraft = UserUpdate
 
+function withoutPersonalNumber(rows: readonly (readonly unknown[])[]) {
+  const keep=(rows[0]??[]).map((v,i)=>String(v).trim().startsWith('מספר אישי')?-1:i).filter(i=>i>=0)
+  return rows.map(row=>keep.map(i=>row[i]??''))
+}
+
 // List all users. No sign-in is required.
 export const listUsers = (): Promise<UserDirectory> => {
   return request<UserDirectory>('/users')
@@ -10,12 +15,12 @@ export const listUsers = (): Promise<UserDirectory> => {
 
 // Import users from import_users. A v marks a job the person holds.
 export const importUsers = (rows: readonly (readonly unknown[])[]): Promise<UserImportResult> => {
-  return request<UserImportResult>('/users/import', { method: 'POST', body: JSON.stringify({ rows }) })
+  return request<UserImportResult>('/users/import', { method: 'POST', body: JSON.stringify({ rows: withoutPersonalNumber(rows), createQualifications: true }) })
 }
 
 // Import דוח 1: statuses from an Excel sheet
 export const importStatuses = (rows: readonly (readonly unknown[])[]): Promise<StatusImportResult> => {
-  return request<StatusImportResult>('/users/statuses', { method: 'POST', body: JSON.stringify({ rows }) })
+  return request<StatusImportResult>('/users/statuses', { method: 'POST', body: JSON.stringify({ rows: withoutPersonalNumber(rows), createMissing: true }) })
 }
 
 // Create a user

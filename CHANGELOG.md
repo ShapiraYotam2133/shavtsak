@@ -9,3 +9,11 @@
 - Persist one independent occurrence per mission/date after a successful assignment validation; reuse its plan in later automatic and manual scheduling and return occurrence records with schedule reads.
 
 - Preserve legacy assignment timelines before editing a mission definition. Temporarily block deletion of missions with saved assignments/occurrences and in-place edits or deletion of already-started assignments pending explicit historical editing.
+
+## Completed-work import (development)
+
+- Preview and confirm previously completed assignments from structured Excel/TSV or browser-local OCR of ruled tables.
+- Preserve existing history, record actual timestamps, reject overlapping or out-of-range records and avoid duplicate imports.
+- Allow attendance imports to create missing people without rank/qualifications; create marked qualification catalog entries from confirmed roster import.
+- Support empty catalogs and explicit creation of fairness job categories.
+- Add optional shared-operator server authentication and require it for production imports.

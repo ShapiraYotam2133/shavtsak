@@ -199,3 +199,34 @@ New assignments store a `timeline` snapshot containing a deterministic mission/d
 The `missionOccurrences` collection holds an independent plan per mission/date. The built-in string `_id` is the same occurrence key as the assignment timeline. Automatic and manual creation materialize the occurrence with an idempotent upsert. Later scheduling for that date uses the saved occurrence rather than mutable recurrence settings. Dates without a stored occurrence still use the definition. `GET /api/schedule` includes persisted occurrence records. Legacy assignments remain readable; migrating them, actual-time segments, cancellation/shortening and UI editing are follow-up increments. Existing destructive edits must not be used for historical work until those protections are complete.
 
 Before template updates, saved assignment dates are materialized and missing timeline snapshots are filled using the old definition (not reconstructed actual attendance). Until explicit historical edit operations are available, the mission DELETE route refuses missions with assignments or materialized occurrences, and in-place assignment changes, retime and removal refuse already-started or unresolvable assignments. This is an interim development safeguard, not the finished live editing workflow. Do not deploy this increment by itself where live editing is required.
+
+### Completed-work imports and access protection
+
+The schedule import workflow accepts a structured Excel/TSV table or an image of a
+straight, ruled table. Hebrew/English OCR runs in the browser using locally served
+Tesseract assets; the original image is never posted to the API. OCR is approximate:
+all detected rows require review and explicit person, existing mission, and occurrence
+date selection. The user's local timezone must match the app calendar timezone.
+The API previews and commits the same validation independently, in a transaction,
+rejecting overlaps, out-of-range dates, over-capacity rows, and any non-completed work.
+Exact historic records are idempotent. Confirmed timestamps contribute to fairness;
+current ranks and availability are not assumed to describe past work.
+
+Roster import may create marked qualification columns; attendance import can create
+unrecognized people with no rank or qualifications. These remain unqualified until
+reviewed. Personal numbers are excluded from client import requests. Empty catalogs
+return empty arrays; an empty rank catalog initializes from the existing rank seed,
+and fairness categories can be explicitly created in the mission editor.
+
+Before using any real data, configure a strong unique APP_ACCESS_PASSWORD and
+optionally APP_ACCESS_USERNAME (default operator) in the API service environment.
+HTTP Basic authentication then protects both the static application and API; this is
+a single shared operator account, not per-user access control. Production import
+endpoints reject requests when the password is not configured. The health endpoint
+returns only a fixed status. Do not use real sensitive data on an unapproved public
+cloud service. No actual roster or schedule files are part of this change.
+
+Limitations: PDF and arbitrary spreadsheet layouts are not supported yet. Structured
+Excel/TSV columns are משימה, שם, התחלה, סיום, with text timestamps YYYY-MM-DD HH:mm.
+Historical imports require existing mission definitions. OCR accuracy depends on
+image quality and table borders. Future assignments use the existing live editor.

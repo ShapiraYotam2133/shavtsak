@@ -189,3 +189,59 @@ export async function liveEdit(input:LiveInput){
     throw e;
   } finally { await session.endSession(); }
 }
+
+// Import only explicitly confirmed, completed work; no changes to other assignments.
+export async function importCompletedAssignments(input: unknown, apply: boolean) {
+  if(!Array.isArray(input)||input.length<1||input.length>400)throw error('invalid','יש לבחור 1–400 שיבוצים');
+  const session=await mongoose.startSession();
+  try {
+    return await session.withTransaction(async()=>{
+      const ctx=await load(session),now=Date.now();
+      const results: import('../../shared/scheduleImport.ts').ImportRowResult[]=[];
+      const pending: MissionOccurrence[]=[],creates:Row[]=[],confirms:Row[]=[];
+      for(const [index,item] of input.entries()){
+        try{
+          if(!item||typeof item!=='object'||typeof item.memberId!=='string'||typeof item.missionId!=='string'||typeof item.day!=='string')throw error('invalid','יש להשלים משתמש, משימה ויום');
+          const start=instant(item.startAt),end=instant(item.endAt);
+          if(start>=end||end>now)throw error('bad_time','יש להזין טווח שהסתיים בפועל');
+          if(!ctx.users.some(u=>u.name===item.memberId))throw error('user_missing','המשתמש אינו קיים');
+          const key=occurrenceKey(item.missionId,item.day);
+          let o=ctx.occurrences.find(o=>o._id===key);
+          if(!o){
+            const job=ctx.jobs.find(j=>String(j._id)===item.missionId);
+            if(!job||!scheduledDays(job).includes(item.day))throw error('mission_day','לא קיימת משימה בתאריך זה');
+            o=createOccurrence(job,item.day);
+          }
+          const span={start,end},planned=occurrenceSpan(o);
+          if(start<planned.start||end>planned.end)throw error('bad_time','השעות מחוץ לטווח המשימה');
+          const existingRows=ctx.rows.filter(r=>!r.cancelled&&r.memberId===item.memberId);
+          const exact=existingRows.find(r=>{
+            if(r.jobId!==o!.missionId||rowDay(r)!==o!.day)return false;
+            const range=timelineRange(rowTimeline(r,ctx));
+            return range?.start===start&&range.end===end;
+          });
+          if(exact){
+            if(exact.actualStartAt&&exact.actualEndAt){
+              if(new Date(exact.actualStartAt).getTime()!==start||new Date(exact.actualEndAt).getTime()!==end)throw error('history_protected','קיים תיעוד בפועל בשעות שונות');
+              results.push({index,action:'duplicate',message:'כבר מתועד'});continue;
+            }
+            exact.timeline=rowTimeline(exact,ctx);exact.actualStartAt=new Date(start);exact.actualEndAt=new Date(end);exact.done=true;exact.locked=true;
+            confirms.push(exact);results.push({index,action:'confirm',message:'אימות שיבוץ קיים'});continue;
+          }
+          if(existingRows.some(r=>overlap(timelineRange(rowTimeline(r,ctx))!,span)))throw error('overlap','חפיפה עם שיבוץ קיים');
+          checkCapacity(ctx,o,span);
+          const timeline=segmentTimeline(baseTimeline(o),start,end);
+          const row:Row={_id:new mongoose.Types.ObjectId(),memberId:item.memberId,jobId:o.missionId,day:o.day,timeline,segmentKey:timeline.startAt.toISOString(),timestamp:new Date(),done:true,locked:true,actualStartAt:new Date(start),actualEndAt:new Date(end)};
+          if(!ctx.occurrences.some(x=>x._id===key)){ctx.occurrences.push(o);pending.push(o);}
+          creates.push(row);ctx.rows.push(row);
+          results.push({index,action:'create',message:'שיבוץ עבר חדש'});
+        }catch(e){results.push({index,action:'error',message:e instanceof AssignmentEditError?e.message:'נתונים לא תקינים'});}
+      }
+      if(!apply||results.some(r=>r.action==='error'))return {rows:results,saved:false};
+      if(pending.length)await MissionOccurrences.insertMany(pending,{session});
+      if(creates.length)await Assignments.insertMany(creates,{session});
+      for(const row of confirms)await Assignments.updateOne({_id:row._id},{$set:{timeline:row.timeline,done:true,locked:true,actualStartAt:row.actualStartAt,actualEndAt:row.actualEndAt}},{session});
+      return {rows:results,saved:true};
+    });
+  } finally {await session.endSession();}
+}
