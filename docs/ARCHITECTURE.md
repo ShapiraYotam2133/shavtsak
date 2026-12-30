@@ -230,3 +230,22 @@ Limitations: PDF and arbitrary spreadsheet layouts are not supported yet. Struct
 Excel/TSV columns are משימה, שם, התחלה, סיום, with text timestamps YYYY-MM-DD HH:mm.
 Historical imports require existing mission definitions. OCR accuracy depends on
 image quality and table borders. Future assignments use the existing live editor.
+
+### Historical import grid and recurring shift setup
+
+The browser renders historical import drafts as a time-by-category grid. Multiple
+people sharing an interval occupy a single cell, and the grid aligns different
+durations across rows. Same-category overlapping intervals occupy separate columns.
+Selecting a cell exposes names and mission mappings; detailed edits stay available
+in list view. Empty placeholders are not sent to the import API. Automatic mission
+matching requires a unique name/time match, respecting the occurrence date at midnight.
+Existing mission definitions can also populate a blank grid for a selected date.
+
+A mission creator may request a full-day series of equal-duration shifts through
+`POST /api/missions/series`. The server expands the chosen shift, validates its catalog
+references, refuses duplicate matching definitions in overlapping date ranges, and
+inserts the entire series in a transaction. This creates definitions only, not
+assignments. Every shift shares the same category, rank range, qualifications, and
+rest settings. It is limited to all seven weekdays and whole-day subdivisions
+of one to twelve hours; mixed-role requirements and conditional linked work are not
+part of this series workflow.

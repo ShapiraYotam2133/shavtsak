@@ -17,7 +17,8 @@ import { JobCard } from './cards/JobCard.tsx'
 import { Loader } from './Loader.tsx'
 import { PopupComponent } from './PopupComponent.tsx'
 import { TimeSwipe } from './TimeSwipe.tsx'
-import { createJobCategory, createJob, deleteJob, listJobs, listQualifications, listRanks, updateJob } from '../../services/jobService.tsx'
+import { expandDailyShifts } from '@shared/shiftSeries.ts'
+import { createMissionSeries, createJobCategory, createJob, deleteJob, listJobs, listQualifications, listRanks, updateJob } from '../../services/jobService.tsx'
 
 const fieldClass = 'rounded-2xl border border-emerald-200 bg-white px-4 py-3 text-base text-emerald-950 outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100'
 
@@ -50,6 +51,8 @@ export function Jobs() {
   const [maxMembers, setMaxMembers] = useState('1')
   const [startHour, setStartHour] = useState('08:00')
   const [endHour, setEndHour] = useState('16:00')
+  const [repeatDaily,setRepeatDaily]=useState(false)
+  const series=expandDailyShifts(startHour,endHour)
   const [minRank, setMinRank] = useState('')
   const [maxRank, setMaxRank] = useState('')
   const [qualifications, setQualifications] = useState<string[]>([])
@@ -93,6 +96,7 @@ export function Jobs() {
     setMaxMembers('1')
     setStartHour('08:00')
     setEndHour('16:00')
+    setRepeatDaily(false)
     setMinRank(ranks[0]?.name || '')
     setMaxRank(ranks[ranks.length - 1]?.name || ranks[0]?.name || '')
     setQualifications([])
@@ -124,6 +128,7 @@ export function Jobs() {
     setMaxMembers(String(job.maxMembers))
     setStartHour(job.startHour)
     setEndHour(job.endHour)
+    setRepeatDaily(false)
     setMinRank(job.minRank)
     setMaxRank(job.maxRank)
     setQualifications([...job.qualifications])
@@ -216,10 +221,12 @@ export function Jobs() {
       requireBreak, restBeforeHours:Number(restBefore),restAfterHours:Number(restAfter),restAdvisory,
       preferLastPatrol,
     }
+    if(editing==='new'&&repeatDaily&&(series.length===0||weekdays.length!==7)){setFormError('יש לבחור משמרת באורך המחלק יממה שלמה (1–12 שעות) ואת כל ימי השבוע');return}
     setPending(true)
     setFormError(null)
     try {
-      if (editing === 'new') await createJob(payload)
+      if(editing==='new'&&repeatDaily)await createMissionSeries(payload)
+      else if (editing === 'new') await createJob(payload)
       else await updateJob(editing.id, payload)
       setEditing(null)
       resetForm()
@@ -425,6 +432,10 @@ export function Jobs() {
               <TimeSwipe compact value={endHour} disabled={pending} onChange={setEndHour} />
             </div>
           </div>
+          {editing==='new'&&<div className="rounded-xl border border-emerald-200 p-3 text-sm">
+            <label className="flex items-center gap-2"><input type="checkbox" checked={repeatDaily} disabled={pending} onChange={e=>setRepeatDaily(e.target.checked)}/> שכפול אוטומטי לכל שעות היממה</label>
+            {repeatDaily&&(series.length?<div className="mt-2"><p>ייווצרו {series.length} משמרות עם אותם תנאים וקטגוריה, בכל יום בתקופה.</p><div className="flex flex-wrap gap-1">{series.map(window=><span dir="ltr" className="rounded bg-emerald-50 px-2 py-1" key={window.startHour}>{window.startHour}–{window.endHour}</span>)}</div></div>:<p className="mt-2 text-red-700">יש לבחור משמרת שאורכה מחלק 24 שעות (1–12 שעות).</p>)}
+          </div>}
           <label className="flex flex-col gap-2 text-sm font-medium text-emerald-900">
             דרגה מזערית
             <select className={fieldClass} value={minRank} onChange={(event) => setMinRank(event.target.value)} disabled={pending}>

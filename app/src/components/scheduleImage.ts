@@ -86,7 +86,7 @@ export async function readScheduleImage(file:File,date:string,progress:(message:
     }
     if(timeCol<0)throw new Error('לא זוהו כל שעות הטבלה. יש לנסות צילום ברור יותר או להזין שורות ידנית.')
     const out:DetectedRow[]=[]
-    for(const [i,c] of cols.entries()){
+    for(const [i,c] of [...cols.entries()].reverse()){
       if(i===timeCol)continue
       progress('מזהה עמודה '+(i+1)+' מתוך '+cols.length)
       const task=await read({x:c.x,y:timeBounds[0],w:c.w,h:timeBounds[1]-timeBounds[0]})
@@ -96,7 +96,8 @@ export async function readScheduleImage(file:File,date:string,progress:(message:
         const covered=spans.filter(s=>s.y>=ys[k]-6&&s.bottom<=ys[k+1]+6)
         if(!covered.length)throw new Error('גבולות התאים אינם תואמים לשעות; יש לבדוק את התמונה')
         const raw=await read({x:c.x,y:ys[k],w:c.w,h:ys[k+1]-ys[k]})
-        for(const person of raw.split('\n').map(t=>t.trim()).filter(Boolean)){
+        const names=raw.split('\n').map(t=>t.trim()).filter(Boolean)
+        for(const person of names.length?names:['']){
           out.push({task:task.replace(/\n/g,' '),person,start:localDate(date,covered[0].start),end:localDate(date,covered.at(-1)!.end)})
           if(out.length>400)throw new Error('זוהו יותר מ־400 שורות')
         }

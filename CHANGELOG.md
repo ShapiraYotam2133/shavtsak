@@ -17,3 +17,10 @@
 - Allow attendance imports to create missing people without rank/qualifications; create marked qualification catalog entries from confirmed roster import.
 - Support empty catalogs and explicit creation of fairness job categories.
 - Add optional shared-operator server authentication and require it for production imports.
+
+## Historical import table and recurring shift setup
+
+- Present imported work as a chronological grid with merged time cells, editable names and cell-level mission selection; retain the detailed list as a fallback.
+- Match existing missions by name and actual time range (including overnight occurrences); ambiguous matches stay unresolved.
+- Open an empty historical grid from existing mission definitions and skip unused placeholders.
+- Provide an explicitly previewed, atomic creation of equal-duration shifts across a full day without embedding any unit-specific template.

@@ -1,4 +1,6 @@
 import { Router, type Response } from 'express';
+import mongoose from 'mongoose';
+import { expandDailyShifts } from '../../shared/shiftSeries.ts';
 import { Assignments } from '../db/assignments.ts';
 import { MissionOccurrences, freezeMissionAssignments } from '../db/missionOccurrences.ts';
 import { Jobs } from '../db/jobs.ts';
@@ -103,6 +105,31 @@ router.post('/categories', async (req,res) => {
     const job=await Jobs.findOneAndUpdate({name},{$setOnInsert:{name,weight:1}},{upsert:true,returnDocument:'after'});
     res.json({id:String(job!._id),name:job!.name});
   }catch(error){sendError(res,500,'category_failed','יצירת התפקיד נכשלה');}
+});
+
+// Create a full daily series atomically; every shift retains the same category and constraints.
+router.post('/series', async (req,res) => {
+  let session: mongoose.ClientSession | undefined;
+  try {
+    const prototype=new Mission(req.body);
+    if(await rejectMission(res,prototype))return;
+    const windows=expandDailyShifts(prototype.startHour,prototype.endHour);
+    if(!windows.length)return sendError(res,400,'invalid_series','משך המשמרת חייב לחלק יממה שלמה (1–12 שעות)');
+    if(prototype.weekdays.length!==7)return sendError(res,400,'invalid_series','סדרת משמרות דורשת בחירת כל ימי השבוע');
+    const documents=windows.map(window=>new Mission({...prototype.toDocument(),...window}).toDocument());
+    session=await mongoose.startSession();
+    const created=await session.withTransaction(async()=>{
+      for(const document of documents){
+        const duplicate=await Missions.exists({name:document.name,jobId:document.jobId,startHour:document.startHour,endHour:document.endHour,minRank:document.minRank,maxRank:document.maxRank,startDate:{$lte:document.endDate},endDate:{$gte:document.startDate},weekdays:{$in:document.weekdays}}).session(session!);
+        if(duplicate)throw new Error('duplicate_series');
+      }
+      return Missions.insertMany(documents,{session});
+    });
+    res.status(201).json(created.map(toRecord));
+  }catch(error){
+    if(error instanceof Error&&error.message==='duplicate_series')return sendError(res,409,'duplicate_series','כבר קיימת משמרת תואמת בטווח התאריכים; לא נשמרו משמרות');
+    sendError(res,400,'series_failed','יצירת סדרת המשמרות נכשלה; לא נשמר שינוי');
+  }finally{await session?.endSession();}
 });
 
 // Create a mission.
