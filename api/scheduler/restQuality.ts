@@ -6,16 +6,19 @@ export type RestObservation = {
   afterHours: number | null;
 };
 
-// Penalize short gaps relative to shift length; absent recorded neighbors are not measured rest.
-export function relativeRestPenalty(durationHours: number, before: number | null, after: number | null): number {
+// Compare the mean of the ratios directly. The monotonic transform keeps the
+// rest component bounded without clipping improvements above the reference value.
+export function restRatio(durationHours: number, beforeHours: number, afterHours: number): number {
   if (!(durationHours > 0)) return 0;
-  if(before===null && after===null)return 0;
-  if(before===null || after===null){
-    // Use only the recorded side as a partial planning signal, not an observed two-sided ratio.
-    const known=Math.max(0,before??after??0);
-    return 0.5*durationHours/(durationHours+2*known);
-  }
-  return durationHours/(durationHours+Math.max(0,before)+Math.max(0,after));
+  return (Math.max(0,beforeHours)+Math.max(0,afterHours))/durationHours;
+}
+
+export function meanRestRatio(ratios: readonly number[]): number | null {
+  return ratios.length ? ratios.reduce((sum, ratio)=>sum+ratio,0)/ratios.length : null;
+}
+
+export function relativeRestPenalty(meanRatio: number | null): number {
+  return meanRatio===null ? 0 : 2/(2+Math.max(0,meanRatio));
 }
 
 export function summarizeRest(observations: readonly RestObservation[]) {
@@ -31,7 +34,7 @@ export function summarizeRest(observations: readonly RestObservation[]) {
     const before=group.flatMap(item=>item.beforeHours===null?[]:[item.beforeHours]);
     const after=group.flatMap(item=>item.afterHours===null?[]:[item.afterHours]);
     const both=group.filter(item=>item.beforeHours!==null&&item.afterHours!==null);
-    const ratio=avg(both.map(item=>(item.beforeHours!+item.afterHours!)/item.durationHours));
+    const ratio=meanRestRatio(both.map(item=>restRatio(item.durationHours,item.beforeHours!,item.afterHours!)));
     return {categoryId:first.categoryId,label:first.label,durationHours:first.durationHours,
       assignments:group.length,beforeSamples:before.length,afterSamples:after.length,bothSamples:both.length,
       averageBefore:avg(before),averageAfter:avg(after),ratio};

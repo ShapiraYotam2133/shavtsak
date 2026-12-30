@@ -1,6 +1,6 @@
 import { RANKS } from '../../shared/systemTypes.tsx';
-import { rankLevels } from '../globals.ts';
-import { relativeRestPenalty, summarizeRest } from './restQuality.ts';
+import { dayTimeToMiliseconds, rankLevels, shiftDay } from '../globals.ts';
+import { meanRestRatio, relativeRestPenalty, restRatio, summarizeRest } from './restQuality.ts';
 import { boundedSearch } from './boundedSearch.ts';
 import { Eligibility } from './eligibility.ts';
 import { Fairness } from './fairness.ts';
@@ -108,8 +108,22 @@ export class Scheduler {
         beforeHours:neighbors.previous?(range.start-neighbors.previous.end)/3600000:null,
         afterHours:neighbors.nextStart!==null?(neighbors.nextStart-range.end)/3600000:null};
     });
+    // When a neighbor is unknown, use the available planning horizon as a
+    // planning-only boundary. The measured report still excludes that side.
+    const bounds = new Map(members.map(member=>{
+      const first=member.horizon[0],last=member.horizon.at(-1);
+      return [member,{start:first?dayTimeToMiliseconds(first,'00:00'):null,end:last?dayTimeToMiliseconds(shiftDay(last,1),'00:00'):null}] as const;
+    }));
+    const planningRestRatio = () => meanRestRatio([...chosen].map(([opening,member])=>{
+      const range=opening.range()!;
+      const neighbors=member.nearestShift(range);
+      const boundary=bounds.get(member);
+      const before=(range.start-(neighbors.previous?.end??boundary?.start??range.start))/3600000;
+      const after=((neighbors.nextStart??boundary?.end??range.end)-range.end)/3600000;
+      return restRatio((range.end-range.start)/3600000,before,after);
+    }));
     const metrics = () => {
-      const rest = observedRest().reduce((sum,item)=>sum+relativeRestPenalty(item.durationHours,item.beforeHours,item.afterHours),0)/Math.max(1,chosen.size);
+      const rest = relativeRestPenalty(planningRestRatio());
       const hours = spread(active.map(member=>member.totalHours()));
       const counts = [...cohorts].map(([id,cohort]) => spread(cohort.map(member=>member.countOf(id))));
       const count = counts.reduce((a,b)=>a+b,0)/Math.max(1,counts.length);
@@ -145,7 +159,7 @@ export class Scheduler {
     return {assignments, report:{required:openings.length,filled:assignments.length,unfilled,
       exhaustive:search.complete&&!dependencies,dependenciesPreserved:dependencies, nodes:search.nodes,
       timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
-      score: .5*quality.rest+.3*quality.hours+.2*quality.count, quality, restByCategory:summarizeRest(observedRest())}};
+      score: .5*quality.rest+.3*quality.hours+.2*quality.count, quality, planningRestRatio:planningRestRatio(), restByCategory:summarizeRest(observedRest())}};
   }
 
   // Return the eligible members for an opening

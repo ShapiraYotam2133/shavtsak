@@ -355,6 +355,7 @@ export type ScheduleRunReport = {
     timezone: string
     score: number
     quality: { rest: number; hours: number; count: number }
+    planningRestRatio?: number | null
     restByCategory?: { categoryId: string; label: string; durationHours: number; assignments: number;
         beforeSamples: number; afterSamples: number; bothSamples: number; averageBefore: number | null;
         averageAfter: number | null; ratio: number | null }[]

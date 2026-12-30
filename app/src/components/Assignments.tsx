@@ -1124,7 +1124,7 @@ export function Assignments() {
             {runReport.unfilled.length > 0 && <p className="text-amber-800">{runReport.exhaustive ? 'לא נמצא פתרון מלא בחיפוש שמוצה.' : 'לא נמצא פתרון מלא במסגרת החיפוש. אין זו הוכחה שאין פתרון.'}</p>}
             {runReport.dependenciesPreserved && <p className="text-xs">שיבוצים תלויי־משימות נשמרו ולא הוזזו בחיפוש.</p>}
             {runReport.filled > 0 && <dl className="grid grid-cols-2 gap-2 rounded-xl bg-emerald-50 p-3">
-              <dt>ציון מנוחה תכנוני</dt><dd>{Math.round((1-runReport.quality.rest)*100)}%</dd>
+              <dt>יחס מנוחה תכנוני ממוצע</dt><dd>{runReport.planningRestRatio == null ? 'אין נתונים' : runReport.planningRestRatio.toFixed(2)+'×'}</dd>
               <dt>מדד איזון שעות</dt><dd>{Math.round((1-runReport.quality.hours)*100)}%</dd>
               <dt>מדד איזון משימות</dt><dd>{Math.round((1-runReport.quality.count)*100)}%</dd>
             </dl>}
@@ -1133,13 +1133,13 @@ export function Assignments() {
                 <p className="font-semibold">{metric.label} · {metric.durationHours.toFixed(1)} שעות למשימה</p>
                 <p>ממוצע לפני: {metric.averageBefore===null?'אין נתונים':metric.averageBefore.toFixed(1)+' שעות'} ({metric.beforeSamples}/{metric.assignments})</p>
                 <p>ממוצע אחרי: {metric.averageAfter===null?'אין נתונים':metric.averageAfter.toFixed(1)+' שעות'} ({metric.afterSamples}/{metric.assignments})</p>
-                <p className={metric.ratio===null?'text-stone-600':metric.ratio>2?'text-emerald-700':'text-amber-800'}>
-                  יחס סך המנוחה למשך המשימה: {metric.ratio===null?'אין מדגם מלא':metric.ratio.toFixed(2)+'×'} · יעד: מעל 2×
+                <p className="text-emerald-950">
+                  יחס סך המנוחה למשך המשימה: {metric.ratio===null?'אין מדגם מלא':metric.ratio.toFixed(2)+'×'} · ערך ייחוס: 2×
                 </p>
                 <p className="text-xs text-stone-600">מבוסס על {metric.bothSamples} מתוך {metric.assignments} משימות עם שני שכנים מתועדים.</p>
               </div>
             ))}
-            <p className="text-xs text-emerald-800">המדדים מחושבים לפי השיבוצים המתועדים בלבד.</p>
+            <p className="text-xs text-emerald-800">יחס תכנוני משתמש בגבולות תקופת התכנון כשחסר שיבוץ סמוך; היחסים לפי משימה מחושבים רק כששני השכנים מתועדים.</p>
             <p className="text-xs text-emerald-800">אזור זמן שרת: {runReport.timezone}</p>
             {runReport.unfilled.map((hole,index)=>(
               <div key={index} className="rounded-xl border border-amber-200 p-3">

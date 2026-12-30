@@ -46,3 +46,4 @@
 - Report normalized rest, workload and category balance, and the server time zone. Avoid automated assignments during specified early-departure rest windows; require a reason in the live editor for an exception.
 - Provide a read-only schedule preview using the same planner, without creating occurrences or assignments.
 - Compare recorded gaps before and after each proposed shift with its duration, report category-level gap averages and a ratio for shifts with both neighbors; do not treat missing history as observed rest.
+- Optimize the mean of the summed-gap-to-duration ratios as a continuous objective, with no pass/fail cutoff at 2. Planning-only boundary estimates are distinguished from measured two-neighbor ratios.
