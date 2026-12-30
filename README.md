@@ -133,3 +133,7 @@ npm run test:timeline
 
 The first migration command is read-only; the second initializes cancellation flags and replaces the old unique index with the active segment index. It does not delete assignment rows. Keep the API as a single process; multi-instance write coordination and browser/database integration tests are still required before production. Server calendar defaults to Asia/Jerusalem; use that time zone on client devices too. Do not infer actual attendance for historical rows: confirmed hours require explicit recording.
 
+
+### Hosted synthetic demo
+
+Set `SHAVTSAK_DEMO_INIT=1` on the test service only, with `MONGODB_URI` explicitly targeting database `test`. On startup, an empty test database receives synthetic users, catalog entries and missions in a transaction, and receives a one-time marker. Existing data is never overwritten. Remove the flag after the first successful initialization. Do not enable on any real or shared data deployment.

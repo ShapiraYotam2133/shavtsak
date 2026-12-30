@@ -4,6 +4,7 @@ import cors from 'cors';
 import CONFIG from './config.js';
 import { openConnection, shutdown } from './db/connect.ts';
 import { sendError } from './globals.ts';
+import { initializeDemoData } from './db/initializeDemoData.js';
 import userRoutes from './routes/userRoutes.tsx';
 import scheduleRoutes from './routes/scheduleRoutes.tsx';
 import missionRoutes from './routes/missionRoutes.tsx';
@@ -82,6 +83,9 @@ try {
   console.log("Connecting to MongoDB...");
   await openConnection(CONFIG.mongodbUri);
   console.log('Connected to MongoDB\n');
+
+  // Optional, one-time seed of an empty test database. Never touches production data.
+  await initializeDemoData();
 
   // Start the HTTP server
   console.log("Starting HTTP server...");
