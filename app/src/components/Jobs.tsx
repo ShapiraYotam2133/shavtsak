@@ -353,7 +353,7 @@ export function Jobs() {
       )}
       </div>
       {editing && (
-        <PopupComponent title={editing === 'new' ? 'הוספה' : 'עדכון'} onClose={() => { if (pending) return; setFormError(null); setEditing(null) }}>
+        <PopupComponent closeOnBackdrop={false} title={editing === 'new' ? 'הוספה' : 'עדכון'} onClose={() => { if (pending) return; setFormError(null); setEditing(null) }}>
         <form onSubmit={submit} className="flex flex-col gap-3">
           <h2 className="m-0 text-base font-semibold text-emerald-950">{editing === 'new' ? 'הוספה' : 'עדכון'}</h2>
           <label className="flex flex-col gap-2 text-sm font-medium text-emerald-900">

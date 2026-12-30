@@ -1,20 +1,43 @@
 import { faXmark } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 
 export function PopupComponent({
   title,
   children,
   onClose,
+  closeOnBackdrop = true,
 }: {
   title: string
   children: ReactNode
   onClose: () => void
+  closeOnBackdrop?: boolean
 }) {
+  const backdropPress = useRef<{ x: number; y: number; id: number } | null>(null)
+  const backdropClick = useRef(false)
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-emerald-950/40 px-4"
-      onClick={onClose}
+      onPointerDown={(event) => {
+        backdropClick.current = false
+        backdropPress.current = closeOnBackdrop && event.target === event.currentTarget && event.button === 0
+          ? { x: event.clientX, y: event.clientY, id: event.pointerId }
+          : null
+      }}
+      onPointerUp={(event) => {
+        const press = backdropPress.current
+        backdropClick.current = Boolean(press && event.target === event.currentTarget && press.id === event.pointerId
+          && Math.hypot(event.clientX - press.x, event.clientY - press.y) < 8)
+        backdropPress.current = null
+      }}
+      onPointerCancel={() => {
+        backdropPress.current = null
+        backdropClick.current = false
+      }}
+      onClick={(event) => {
+        if (closeOnBackdrop && backdropClick.current && event.target === event.currentTarget) onClose()
+        backdropClick.current = false
+      }}
     >
       <div
         role="dialog"
@@ -31,7 +54,7 @@ export function PopupComponent({
         >
           <FontAwesomeIcon icon={faXmark} />
         </button>
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 pt-12 pb-5">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-5 pt-12 pb-5">
           {children}
         </div>
       </div>

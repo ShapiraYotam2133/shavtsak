@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 
 const ROW = 44
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour)
@@ -25,10 +25,13 @@ function Wheel({
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const timer = useRef(0)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
   const moving = useRef(false)
   const index = Math.max(0, options.indexOf(value))
 
   useLayoutEffect(() => {
+    window.clearTimeout(timer.current)
+    if (disabled) return
     const node = scroller.current
     if (!node) return
     const top = index * ROW
@@ -36,7 +39,7 @@ function Wheel({
     moving.current = true
     node.scrollTo({ top, behavior: 'auto' })
     moving.current = false
-  }, [index])
+  }, [index, disabled])
 
   const settle = () => {
     const node = scroller.current
@@ -56,6 +59,7 @@ function Wheel({
         <div
           ref={scroller}
           aria-label={label}
+          onWheel={(event) => event.stopPropagation()}
           onScroll={() => {
             if (moving.current || disabled) return
             window.clearTimeout(timer.current)

@@ -30,3 +30,5 @@
 - Mission creation automatically resolves the fairness category by name; the separate category field is removed from the normal form.
 - New missions default to today's calendar date and no end date; optional date limits remain for one-off work and historical imports.
 - Stop a named mission series in one transaction: snapshot legacy records, cancel future assignments/occurrences, truncate active planned intervals, and retain all historical data. Stopping does not certify actual attendance.
+
+- Keep unsaved mission forms open on wheel or drag interactions; only explicit close or successful save dismisses them. Other popups close only on a deliberate backdrop click.
