@@ -1,9 +1,9 @@
-import { attendanceSpan } from '../../shared/attendance.ts';
+import { attendanceSpan, attendanceMinutes } from '../../shared/attendance.ts';
 import type { DayStatus, Rank } from '../../shared/systemTypes.tsx';
 import { DEFAULT_ASSIGNMENT_WEIGHT, DEFAULT_HORIZON } from './constants.tsx';
 import { restRules, restDeficits, type RestRules, type RestSettings } from './livePlanning.ts';
 import type { PresenceStatus, TimeRange } from './types.ts';
-import { dateToDayKey, shiftDay } from '../globals.ts';
+import { dateToDayKey, dayTimeToMiliseconds, shiftDay } from '../globals.ts';
 
 // Shift span type
 type DayAssignment = TimeRange & RestRules & { requireBreak:boolean; jobId:string; occurrenceKey?:string };
@@ -31,7 +31,8 @@ export class Member {
   private readonly jobHours = new Map<string, number>();
   private readonly statusByDay = new Map<string, PresenceStatus>();
   public horizon: string[] = []; // String dates of the member's presence horizon
-  private presence: TimeRange[] = []; // Presence intervals of the member
+  private presence: TimeRange[] = [];
+  private departureRest: TimeRange[] = []; // Presence intervals of the member
 
   // Member properties
   readonly name: string;
@@ -73,6 +74,13 @@ export class Member {
       // Map date key to presence
       const interval = this.presenceOn(this.horizon[i], dayStatuses[i], userHours[i]);
       if (interval !== null) this.presence.push(interval);
+      const minutes = attendanceMinutes(userHours[i]);
+      if (dayStatuses[i] === 'go' && minutes !== null && minutes <= 360) {
+        const day = this.horizon[i];
+        const start = dayTimeToMiliseconds(shiftDay(day, -1), '21:00');
+        const end = interval?.end ?? dayTimeToMiliseconds(day, '00:00');
+        this.departureRest.push({ start, end });
+      }
     }
   }
 
@@ -149,6 +157,10 @@ export class Member {
     }
   }
   hoursOf(jobId:string):number { return this.jobHours.get(jobId) ?? 0; }
+  totalHours(): number { return [...this.jobHours.values()].reduce((sum, hours) => sum + hours, 0); }
+  earlyDepartureConflict(range: TimeRange): boolean {
+    return this.departureRest.some(span => span.start < range.end && range.start < span.end);
+  }
   restConflicts(range:TimeRange,rules:RestRules) {
     return this.dayAssignments.flatMap(span=>restDeficits(range,rules,{
       previous:span.end<=range.start ? span : null,

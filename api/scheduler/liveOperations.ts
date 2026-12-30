@@ -69,8 +69,10 @@ function validate(ctx:Context,job:StoredJob,day:string,memberId:string,span:Time
   const conflicts=member.restConflicts(span,opening.rest);
   const message=conflicts.map(c=>`${c.side==='before'?'לפני':'אחרי'}: חסרות ${c.missingHours.toFixed(2)} שעות מנוחה ביחס לשיבוץ ${localClock(c.start)}–${localClock(c.end)} (${new Date(c.start).toLocaleDateString('he-IL')})`).join('; ');
   if(conflicts.some(c=>!c.advisory))throw error('rest_required',message+' — דרישת מנוחה מחייבת');
+  const earlyDeparture=member.earlyDepartureConflict(span);
+  if(earlyDeparture && !overrideReason?.trim())throw error('rest_advisory','מגבלת מנוחה לפני יציאה מוקדמת — ניתן לאשר החרגה מנומקת בלבד');
   if(conflicts.length && !overrideReason?.trim())throw error('rest_advisory',message+' — ניתן לאשר החרגה מנומקת בלבד');
-  return conflicts.length ? overrideReason?.trim() : undefined;
+  return conflicts.length || earlyDeparture ? overrideReason?.trim() : undefined;
 }
 function existing(ctx:Context,id:string):Row{
   const row=ctx.rows.find(r=>String(r._id)===id);if(!row||row.cancelled)throw error('assignment_missing','השיבוץ אינו קיים או בוטל');return row;
@@ -304,3 +306,4 @@ export async function stopMissionSeries(missionId:string):Promise<number>{
     });
   }finally{await session.endSession();}
 }
+

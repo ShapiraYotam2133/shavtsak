@@ -27,7 +27,7 @@ export class Eligibility {
     if (!this.canPerform(member, opening.minRank, opening.maxRank, opening.qualifications)) return false;
 
     // Break-required shifts need HOURS_AFTER_ASSIGNMENT rest after they end
-    if (!disregardRest && !this.restAllows(member,range,opening)) return false;
+    if (!disregardRest && (!this.restAllows(member,range,opening) || member.earlyDepartureConflict(range))) return false;
     return true;
   }
 
@@ -60,3 +60,4 @@ export class Eligibility {
     return member.restConflicts(range,opening.rest).length === 0;
   }
 }
+

@@ -7,7 +7,7 @@ import { changeAssignment, createAssignment, deleteAssignment, deleteSchedule, g
 import { listUsers } from '../../services/userService.tsx'
 import { attendanceSpan } from '@shared/attendance.ts'
 import { exportAssignmentsExcel } from '@shared/excelFuncs.ts'
-import { scheduledDays, WEEKDAY_LABELS, type DirectoryUser, type MissionRecord, type MissionOccurrenceRecord, type ScheduleData, type Weekday, type ScheduleSlot } from '@shared/systemTypes.tsx'
+import { scheduledDays, WEEKDAY_LABELS, type DirectoryUser, type MissionRecord, type MissionOccurrenceRecord, type ScheduleData, type ScheduleRunReport, type Weekday, type ScheduleSlot } from '@shared/systemTypes.tsx'
 import { useBarActions, type BarAction } from './ActionBar.tsx'
 import { Loader } from './Loader.tsx'
 import { PopupComponent } from './PopupComponent.tsx'
@@ -364,6 +364,8 @@ export function Assignments() {
   const [exportPhase, setExportPhase] = useState<ExportPhase>('idle')
   const [deleteStep, setDeleteStep] = useState<0 | 1>(0)
   const [pending, setPending] = useState(false)
+  const [runReport, setRunReport] = useState<ScheduleRunReport | null>(null)
+  const [reportPreview, setReportPreview] = useState(false)
   const [notice, setNotice] = useState<{ text: string, tone: 'ok' | 'error' } | null>(null)
   const exportLock = useRef(false)
   const exportTimer = useRef<number | null>(null)
@@ -607,12 +609,18 @@ export function Assignments() {
     }
   }
 
-  const createSchedule = async () => {
+  const createSchedule = async (preview = false) => {
     if (pending) return
     setPending(true)
     setNotice(null)
     try {
-      const result = await runSchedule()
+      const result = await runSchedule(preview)
+      setReportPreview(preview)
+      setRunReport(result.report ?? null)
+      if (preview) {
+        setNotice({text: 'הבדיקה הסתיימה ללא שמירה', tone: 'ok'})
+        return
+      }
       await reload()
       if (result.day) {
         const distance = dayDistance(result.day, todayKey)
@@ -750,6 +758,18 @@ export function Assignments() {
       onClick: () => {
         setEditor(null)
         startExport()
+      },
+    },
+    {
+      key: 'preview',
+      label: 'בדיקת שיבוץ',
+      icon: faCheck,
+      tone: 'primary',
+      disabled: busy,
+      onClick: () => {
+        setEditor(null)
+        setDeleteStep(0)
+        void createSchedule(true)
       },
     },
     {
@@ -1092,6 +1112,50 @@ export function Assignments() {
             <button type="button" disabled={pending} onClick={() => { void saveChange() }} className="rounded-2xl bg-emerald-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
               {pending ? 'שומר...' : 'שמירה'}
             </button>
+          </div>
+        </PopupComponent>
+      )}
+
+      {runReport && (
+        <PopupComponent title="תוצאות השיבוץ" onClose={() => setRunReport(null)}>
+          <div dir="rtl" className="flex flex-col gap-3 text-sm text-emerald-950">
+            <h2 className="text-lg font-semibold">{reportPreview ? 'בדיקת שיבוץ – ללא שמירה' : 'תוצאות השיבוץ'}</h2>
+            <p>{reportPreview ? 'ניתן לאייש' : 'אוישו'} {runReport.filled} מתוך {runReport.required} המקומות הפתוחים.</p>
+            {runReport.unfilled.length > 0 && <p className="text-amber-800">{runReport.exhaustive ? 'לא נמצא פתרון מלא בחיפוש שמוצה.' : 'לא נמצא פתרון מלא במסגרת החיפוש. אין זו הוכחה שאין פתרון.'}</p>}
+            {runReport.dependenciesPreserved && <p className="text-xs">שיבוצים תלויי־משימות נשמרו ולא הוזזו בחיפוש.</p>}
+            {runReport.filled > 0 && <dl className="grid grid-cols-2 gap-2 rounded-xl bg-emerald-50 p-3">
+              <dt>ציון מנוחה תכנוני</dt><dd>{Math.round((1-runReport.quality.rest)*100)}%</dd>
+              <dt>מדד איזון שעות</dt><dd>{Math.round((1-runReport.quality.hours)*100)}%</dd>
+              <dt>מדד איזון משימות</dt><dd>{Math.round((1-runReport.quality.count)*100)}%</dd>
+            </dl>}
+            {runReport.restByCategory?.map(metric=>(
+              <div key={metric.categoryId+'|'+metric.durationHours} className="rounded-xl border border-emerald-200 p-3">
+                <p className="font-semibold">{metric.label} · {metric.durationHours.toFixed(1)} שעות למשימה</p>
+                <p>ממוצע לפני: {metric.averageBefore===null?'אין נתונים':metric.averageBefore.toFixed(1)+' שעות'} ({metric.beforeSamples}/{metric.assignments})</p>
+                <p>ממוצע אחרי: {metric.averageAfter===null?'אין נתונים':metric.averageAfter.toFixed(1)+' שעות'} ({metric.afterSamples}/{metric.assignments})</p>
+                <p className={metric.ratio===null?'text-stone-600':metric.ratio>2?'text-emerald-700':'text-amber-800'}>
+                  יחס סך המנוחה למשך המשימה: {metric.ratio===null?'אין מדגם מלא':metric.ratio.toFixed(2)+'×'} · יעד: מעל 2×
+                </p>
+                <p className="text-xs text-stone-600">מבוסס על {metric.bothSamples} מתוך {metric.assignments} משימות עם שני שכנים מתועדים.</p>
+              </div>
+            ))}
+            <p className="text-xs text-emerald-800">המדדים מחושבים לפי השיבוצים המתועדים בלבד.</p>
+            <p className="text-xs text-emerald-800">אזור זמן שרת: {runReport.timezone}</p>
+            {runReport.unfilled.map((hole,index)=>(
+              <div key={index} className="rounded-xl border border-amber-200 p-3">
+                <p className="font-semibold">{hole.jobName} · {hole.day} · {hole.startHour}–{hole.endHour}</p>
+                <p>{({qualification:'אין התאמה לדרגה או להכשרות',presence:'אין נוכחות לאורך כל המשימה',overlap:'התנגשות עם שיבוצים אחרים',rest:'מגבלת מנוחה או יציאה מוקדמת',search:'נדרשת בדיקה נוספת של השיבוץ'} as Record<string,string>)[hole.reason] ?? 'נדרשת בדיקה'}</p>
+                {hole.candidates.map(candidate=>(
+                  <div key={candidate.name} className="mt-2 border-t border-amber-100 pt-2">
+                    <p>{candidate.name} · {candidate.hoursSincePrevious === null ? 'אין משימה קודמת מתועדת' : `${candidate.hoursSincePrevious.toFixed(1)} שעות מאז משימה קודמת`}</p>
+                    {candidate.missingBefore > 0 && <p>חסרות {candidate.missingBefore.toFixed(1)} שעות מנוחה לפני</p>}
+                    {candidate.missingAfter > 0 && <p>חסרות {candidate.missingAfter.toFixed(1)} שעות מנוחה אחרי</p>}
+                    {candidate.earlyDeparture && <p>יציאה מוקדמת</p>}
+                  </div>
+                ))}
+              </div>
+            ))}
+            <button type="button" onClick={()=>setRunReport(null)} className="rounded-xl bg-emerald-700 px-3 py-2 text-white">סגירה</button>
           </div>
         </PopupComponent>
       )}

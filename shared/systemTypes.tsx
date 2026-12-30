@@ -346,6 +346,29 @@ export type MissionOccurrenceRecord = {
     restAdvisory?: boolean
 }
 
+export type ScheduleRunReport = {
+    required: number
+    filled: number
+    exhaustive: boolean
+    dependenciesPreserved: boolean
+    nodes: number
+    timezone: string
+    score: number
+    quality: { rest: number; hours: number; count: number }
+    restByCategory?: { categoryId: string; label: string; durationHours: number; assignments: number;
+        beforeSamples: number; afterSamples: number; bothSamples: number; averageBefore: number | null;
+        averageAfter: number | null; ratio: number | null }[]
+    unfilled: {
+        jobId: string
+        jobName: string
+        day: string
+        startHour: string
+        endHour: string
+        reason: string
+        candidates: { name: string; hoursSincePrevious: number | null; missingBefore: number; missingAfter: number; earlyDeparture: boolean }[]
+    }[]
+}
+
 // Shared schedule
 export type ScheduleData = {
     occurrences?: MissionOccurrenceRecord[]

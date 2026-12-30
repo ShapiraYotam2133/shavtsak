@@ -1,4 +1,4 @@
-import { type FairnessTable, type ScheduleData } from '@shared/systemTypes.tsx'
+import { type FairnessTable, type ScheduleData, type ScheduleRunReport } from '@shared/systemTypes.tsx'
 import { request } from './api.ts'
 
 
@@ -13,8 +13,8 @@ export const getSchedule = (): Promise<ScheduleData> => {
 }
 
 // Run the schedule algorithm. day is the earliest day that received a new assignment.
-export const runSchedule = (): Promise<{ assignmentCount: number, day: string | null }> => {
-  return request<{ assignmentCount: number, day: string | null }>('/schedule', { method: 'POST' })
+export const runSchedule = (preview = false): Promise<{ assignmentCount: number, day: string | null, report?: ScheduleRunReport }> => {
+  return request<{ assignmentCount: number, day: string | null, report?: ScheduleRunReport }>(preview ? '/schedule?preview=1' : '/schedule', { method: 'POST' })
 }
 
 export const deleteSchedule = async (): Promise<ScheduleData> => {

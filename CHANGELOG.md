@@ -38,3 +38,11 @@
 - Read the two transition-hour columns relative to their respective date columns; preserve clock minutes in text and Excel numeric time cells.
 - Share consistent half-open presence intervals between the server and browser; a departure ends presence and a return begins it, including at midnight. Reject missing transition times instead of guessing.
 - Add regression tests for the report format, minute precision and year rollover. Existing whole-hour values remain compatible; reimport the original attendance file to recover minutes previously discarded.
+
+## Bounded schedule search and run summary
+
+- Preserve stored and dependent assignments, use the existing solution as the incumbent, and search alternative placements within a fixed budget; prefer coverage before weighted quality.
+- Report unfilled openings with current-plan eligibility reasons, known rest deficits and search limits without claiming infeasibility after a timeout.
+- Report normalized rest, workload and category balance, and the server time zone. Avoid automated assignments during specified early-departure rest windows; require a reason in the live editor for an exception.
+- Provide a read-only schedule preview using the same planner, without creating occurrences or assignments.
+- Compare recorded gaps before and after each proposed shift with its duration, report category-level gap averages and a ratio for shifts with both neighbors; do not treat missing history as observed rest.

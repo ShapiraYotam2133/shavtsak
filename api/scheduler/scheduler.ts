@@ -1,5 +1,7 @@
 import { RANKS } from '../../shared/systemTypes.tsx';
 import { rankLevels } from '../globals.ts';
+import { relativeRestPenalty, summarizeRest } from './restQuality.ts';
+import { boundedSearch } from './boundedSearch.ts';
 import { Eligibility } from './eligibility.ts';
 import { Fairness } from './fairness.ts';
 import { Member } from './member.ts';
@@ -34,6 +36,10 @@ type PatrolSeat = {
 export class Scheduler {
   // Create a new schedule
   static create(input: SchedulerInput): ScheduledAssignment[] {
+    return Scheduler.plan(input).assignments;
+  }
+
+  static plan(input: SchedulerInput) {
     const fairness = new Fairness();  // Fairness object
     const rankIds = rankLevels(input.ranks);  // Map of rank names to their levels
     const members = Scheduler.members(input.users, rankIds);  // Array of members objects
@@ -51,7 +57,95 @@ export class Scheduler {
     Scheduler.sortOpenings(openings, scarcity);
 
     // Create the schedule
-    return Scheduler.fill(openings, availabilityMap, eligibility, fairness, input.jobs, input.doneAssignments, members);
+    const incumbent = Scheduler.fill(openings, availabilityMap, eligibility, fairness, input.jobs, input.doneAssignments, members);
+    return Scheduler.improve(input, openings, incumbent, rankIds, eligibility, fairness);
+  }
+
+  private static improve(
+    input: SchedulerInput, openings: readonly Opening[], incumbent: readonly ScheduledAssignment[],
+    rankIds: ReadonlyMap<string, number>, eligibility: Eligibility, fairness: Fairness,
+  ) {
+    const members = Scheduler.members(input.users, rankIds);
+    Scheduler.creditDone(members, input.jobs, input.doneAssignments);
+    const cohorts = Scheduler.availableMembersForJobMap(members, input.jobs, eligibility);
+    const byName = new Map(members.map(member => [member.name, member]));
+    const bySlot = new Map(openings.map(opening => [Scheduler.slotKey(opening.jobId, opening.day, opening.slot), opening]));
+    const chosen = new Map<Opening, Member>();
+    const original = new Map<Opening, Member>();
+    for (const item of incumbent) {
+      const opening = bySlot.get(Scheduler.slotKey(item.jobId,item.day,item.slot));
+      const member = byName.get(item.memberId);
+      if (opening && member) original.set(opening,member);
+    }
+    // Keep dependent handovers and their predecessor rows fixed until the dependency model is explicit.
+    const dependencies = input.jobs.some(job => job.preferLastPatrol);
+    const fixed = (opening: Opening) => dependencies && (opening.preferLastPatrol || opening.jobName.startsWith('סיור -'));
+    const place = (opening: Opening, member: Member) => {
+      member.credit(opening.fairnessJobId,opening.range()!,opening.requireBreak,{...opening.rest,occurrenceKey:opening.jobId+'|'+opening.day});
+      chosen.set(opening,member);
+    };
+    const release = (opening: Opening, member: Member) => {
+      member.release(opening.fairnessJobId,opening.range()!);
+      chosen.delete(opening);
+    };
+    const movable = openings.filter(opening => !fixed(opening));
+    const baseline = new Map<Opening, Member>();
+    for (const [opening,member] of original) {
+      if (fixed(opening)) place(opening,member);
+      else baseline.set(opening,member);
+    }
+    const spread = (values: number[]) => {
+      if (!values.length) return 0;
+      const mean = values.reduce((sum,value) => sum+value,0)/values.length;
+      const max = Math.max(1,...values);
+      return values.reduce((sum,value) => sum+Math.abs(value-mean),0)/values.length/max;
+    };
+    const active = [...new Set([...cohorts.values()].flat())];
+    const observedRest = () => [...chosen].map(([opening,member])=>{
+      const range=opening.range()!;
+      const neighbors=member.nearestShift(range);
+      return {categoryId:opening.fairnessJobId,label:opening.jobName,durationHours:(range.end-range.start)/3600000,
+        beforeHours:neighbors.previous?(range.start-neighbors.previous.end)/3600000:null,
+        afterHours:neighbors.nextStart!==null?(neighbors.nextStart-range.end)/3600000:null};
+    });
+    const metrics = () => {
+      const rest = observedRest().reduce((sum,item)=>sum+relativeRestPenalty(item.durationHours,item.beforeHours,item.afterHours),0)/Math.max(1,chosen.size);
+      const hours = spread(active.map(member=>member.totalHours()));
+      const counts = [...cohorts].map(([id,cohort]) => spread(cohort.map(member=>member.countOf(id))));
+      const count = counts.reduce((a,b)=>a+b,0)/Math.max(1,counts.length);
+      return { rest, hours, count };
+    };
+    const score = () => { const m=metrics(); return .5*m.rest+.3*m.hours+.2*m.count; };
+    const search = boundedSearch({
+      items:movable, incumbent:baseline, score, place, release,
+      candidates:opening => fairness.rank(cohorts.get(opening.fairnessJobId)??[], Scheduler.eligibleFor(opening,cohorts,eligibility),opening.fairnessJobId,opening.range()),
+      budgetMs:1000, nodeLimit:2500,
+    });
+    for (const [opening,member] of search.placements) place(opening,member);
+    const assignments = [...chosen].map(([opening,member])=>Scheduler.assignmentOf(member,opening));
+    const unfilled = openings.filter(opening=>!chosen.has(opening)).map(opening=>{
+      const range=opening.range()!;
+      const qualified = members.filter(member=>eligibility.canPerform(member,opening.minRank,opening.maxRank,opening.qualifications));
+      const present = qualified.filter(member=>member.covers(range));
+      const free = present.filter(member=>!member.occupies(range));
+      const viable = free.filter(member=>eligibility.isAllowed(member,opening));
+      const candidates = free.map(member=>{
+        const prior=member.nearestShift(range).previous;
+        const rest=member.restConflicts(range,opening.rest);
+        return {name:member.name, hoursSincePrevious:prior?(range.start-prior.end)/3600000:null,
+          missingBefore:Math.max(0,...rest.filter(r=>r.side==='before').map(r=>r.missingHours)),
+          missingAfter:Math.max(0,...rest.filter(r=>r.side==='after').map(r=>r.missingHours)),
+          earlyDeparture:member.earlyDepartureConflict(range)};
+      }).sort((a,b)=>(b.hoursSincePrevious??-1)-(a.hoursSincePrevious??-1));
+      return {jobId:opening.jobId,jobName:opening.jobName,day:opening.day,startHour:localClock(range.start),endHour:localClock(range.end),
+        reason:!qualified.length?'qualification':!present.length?'presence':!free.length?'overlap':viable.length?'search':'rest',
+        candidates:candidates.slice(0,3)};
+    });
+    const quality=metrics();
+    return {assignments, report:{required:openings.length,filled:assignments.length,unfilled,
+      exhaustive:search.complete&&!dependencies,dependenciesPreserved:dependencies, nodes:search.nodes,
+      timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+      score: .5*quality.rest+.3*quality.hours+.2*quality.count, quality, restByCategory:summarizeRest(observedRest())}};
   }
 
   // Return the eligible members for an opening
@@ -496,3 +590,4 @@ export class Scheduler {
     return availableMape;
   }
 }
+

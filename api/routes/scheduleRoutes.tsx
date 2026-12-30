@@ -187,7 +187,7 @@ router.get('/', async (_req: Request, res: Response) => {
 });
 
 // Create a schedule
-router.post('/', async (_req: Request, res: Response) => {
+router.post('/', async (req: Request, res: Response) => {
   // Get the users, missions, ranks and assignments
   const [users, missions, ranks, assignments, occurrences] = await Promise.all([
     Users.find().lean(),
@@ -203,15 +203,22 @@ router.post('/', async (_req: Request, res: Response) => {
     const doneAssignments = getDoneAssignments(assignments);
 
     // Use the scheduler to create the schedule
-    const created = Scheduler.create({
+    const {assignments:created, report} = Scheduler.plan({
       users: users.map((user) => toSchedulerUser(user)),
       jobs,
       ranks: ranks.map((rank) => ({ name: rank.name, rankId: rank.rank_id })),
       doneAssignments,
     });
 
+    if(report.restByCategory.length){
+      const categories=await Jobs.find().select({name:1}).lean();
+      const labels=new Map(categories.map(category=>[String(category._id),category.name]));
+      for(const metric of report.restByCategory)metric.label=labels.get(metric.categoryId)??metric.label;
+    }
+    if (req.query.preview === '1') return res.json({assignmentCount:created.length, day:null, report});
+
     // If no assignments were created, return an error
-    if (created.length === 0) return res.json({ assignmentCount: 0, day: null });
+    if (created.length === 0) return res.json({ assignmentCount: 0, day: null, report });
 
     // Create the assignments
     const templates = new Map(missions.map(mission => [String(mission._id), mission]));
@@ -251,7 +258,7 @@ router.post('/', async (_req: Request, res: Response) => {
     // Get the first day of the schedule
     const day = created.map((assignment) => assignment.day).sort()[0] ?? null;
 
-    res.status(201).json({ assignmentCount: created.length, day });
+    res.status(201).json({ assignmentCount: created.length, day, report });
   } catch (error) {
     console.error(error);
     sendError(res, 500, 'schedule_failed', 'יצירת השיבוץ נכשלה');

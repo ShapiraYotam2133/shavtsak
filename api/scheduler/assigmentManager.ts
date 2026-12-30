@@ -294,6 +294,9 @@ export class AssignmentManager {
     if (!eligibility.isAllowed(member, opening, true) || dayStatus !== 'miluim') {
       throw new AssignmentEditError(400, 'not_eligible', 'המשתמש לא עומד בתנאי השיבוץ');
     }
+    if (range && member.earlyDepartureConflict(range)) {
+      throw new AssignmentEditError(409, 'rest_advisory', 'מגבלת יציאה מוקדמת — יש להשתמש בעריכה בזמן אמת כדי לתעד החרגה');
+    }
   }
 
   // Assignments already stored for one mission on one day
@@ -343,3 +346,4 @@ export class AssignmentManager {
     return !!value && (RANKS as readonly string[]).includes(value);
   }
 }
+
