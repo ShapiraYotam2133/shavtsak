@@ -47,3 +47,9 @@
 - Provide a read-only schedule preview using the same planner, without creating occurrences or assignments.
 - Compare recorded gaps before and after each proposed shift with its duration, report category-level gap averages and a ratio for shifts with both neighbors; do not treat missing history as observed rest.
 - Optimize the mean of the summed-gap-to-duration ratios as a continuous objective, with no pass/fail cutoff at 2. Planning-only boundary estimates are distinguished from measured two-neighbor ratios.
+
+## Focused rest report
+
+- Highlight full-length assignments whose configured minimum rest matches the assignment duration on both sides; keep other assignments and the horizon-based planning estimate under expandable details.
+- Include known-gap minimum, average and minimum-rest compliance counts per side. Do not treat unknown gaps as measurements or mix different rest requirements in one group.
+- Leave scheduling, eligibility and the optimization objective unchanged.

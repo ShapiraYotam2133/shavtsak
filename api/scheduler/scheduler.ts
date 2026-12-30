@@ -105,6 +105,7 @@ export class Scheduler {
       const range=opening.range()!;
       const neighbors=member.nearestShift(range);
       return {categoryId:opening.fairnessJobId,label:opening.jobName,durationHours:(range.end-range.start)/3600000,
+        requiredBeforeHours:opening.rest.restBeforeHours,requiredAfterHours:opening.rest.restAfterHours,
         beforeHours:neighbors.previous?(range.start-neighbors.previous.end)/3600000:null,
         afterHours:neighbors.nextStart!==null?(neighbors.nextStart-range.end)/3600000:null};
     });
@@ -604,4 +605,5 @@ export class Scheduler {
     return availableMape;
   }
 }
+
 

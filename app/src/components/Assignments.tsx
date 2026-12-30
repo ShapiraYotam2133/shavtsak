@@ -7,7 +7,7 @@ import { changeAssignment, createAssignment, deleteAssignment, deleteSchedule, g
 import { listUsers } from '../../services/userService.tsx'
 import { attendanceSpan } from '@shared/attendance.ts'
 import { exportAssignmentsExcel } from '@shared/excelFuncs.ts'
-import { scheduledDays, WEEKDAY_LABELS, type DirectoryUser, type MissionRecord, type MissionOccurrenceRecord, type ScheduleData, type ScheduleRunReport, type Weekday, type ScheduleSlot } from '@shared/systemTypes.tsx'
+import { scheduledDays, WEEKDAY_LABELS, type DirectoryUser, type MissionRecord, type MissionOccurrenceRecord, type ScheduleData, type ScheduleRunReport, type RestCategorySummary, type Weekday, type ScheduleSlot } from '@shared/systemTypes.tsx'
 import { useBarActions, type BarAction } from './ActionBar.tsx'
 import { Loader } from './Loader.tsx'
 import { PopupComponent } from './PopupComponent.tsx'
@@ -339,6 +339,35 @@ function MemberChoices({
           )
         })}
       </ChoiceList>
+    </div>
+  )
+}
+
+function RestMetricCard({metric}:{metric:RestCategorySummary}) {
+  const hours=(value:number|null|undefined)=>value==null?'לא ידוע':value.toFixed(1)+' שעות'
+  const minimum=(met:number|null|undefined,samples:number,required:number|null|undefined)=>
+    required==null?'לא הוגדרה דרישה': samples===0?'אין מדידות זמינות':`${met??0}/${samples} עומדים במינימום`
+  return (
+    <div className="rounded-xl border border-emerald-200 p-3">
+      <p className="mb-1 font-semibold">{metric.label} · {metric.durationHours.toFixed(1)} שעות</p>
+      <p className="text-lg font-semibold">יחס מנוחה: {metric.ratio===null?'לא ידוע':metric.ratio.toFixed(2)+'×'}</p>
+      <p className="text-xs text-stone-600">{metric.bothSamples}/{metric.assignments} משמרות עם נתון מלא לפני ואחרי</p>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <div className="rounded-lg bg-emerald-50 p-2">
+          <p className="font-medium">לפני</p>
+          <p>ממוצע: {hours(metric.averageBefore)}</p>
+          <p>נמוך ביותר: {hours(metric.minBefore)}</p>
+          <p className="text-xs">נדרש: {hours(metric.requiredBefore)}</p>
+          <p className="text-xs">{minimum(metric.beforeMeetingMinimum,metric.beforeSamples,metric.requiredBefore)}</p>
+        </div>
+        <div className="rounded-lg bg-emerald-50 p-2">
+          <p className="font-medium">אחרי</p>
+          <p>ממוצע: {hours(metric.averageAfter)}</p>
+          <p>נמוך ביותר: {hours(metric.minAfter)}</p>
+          <p className="text-xs">נדרש: {hours(metric.requiredAfter)}</p>
+          <p className="text-xs">{minimum(metric.afterMeetingMinimum,metric.afterSamples,metric.requiredAfter)}</p>
+        </div>
+      </div>
     </div>
   )
 }
@@ -1123,23 +1152,30 @@ export function Assignments() {
             <p>{reportPreview ? 'ניתן לאייש' : 'אוישו'} {runReport.filled} מתוך {runReport.required} המקומות הפתוחים.</p>
             {runReport.unfilled.length > 0 && <p className="text-amber-800">{runReport.exhaustive ? 'לא נמצא פתרון מלא בחיפוש שמוצה.' : 'לא נמצא פתרון מלא במסגרת החיפוש. אין זו הוכחה שאין פתרון.'}</p>}
             {runReport.dependenciesPreserved && <p className="text-xs">שיבוצים תלויי־משימות נשמרו ולא הוזזו בחיפוש.</p>}
-            {runReport.filled > 0 && <dl className="grid grid-cols-2 gap-2 rounded-xl bg-emerald-50 p-3">
-              <dt>יחס מנוחה תכנוני ממוצע</dt><dd>{runReport.planningRestRatio == null ? 'אין נתונים' : runReport.planningRestRatio.toFixed(2)+'×'}</dd>
-              <dt>מדד איזון שעות</dt><dd>{Math.round((1-runReport.quality.hours)*100)}%</dd>
-              <dt>מדד איזון משימות</dt><dd>{Math.round((1-runReport.quality.count)*100)}%</dd>
-            </dl>}
-            {runReport.restByCategory?.map(metric=>(
-              <div key={metric.categoryId+'|'+metric.durationHours} className="rounded-xl border border-emerald-200 p-3">
-                <p className="font-semibold">{metric.label} · {metric.durationHours.toFixed(1)} שעות למשימה</p>
-                <p>ממוצע לפני: {metric.averageBefore===null?'אין נתונים':metric.averageBefore.toFixed(1)+' שעות'} ({metric.beforeSamples}/{metric.assignments})</p>
-                <p>ממוצע אחרי: {metric.averageAfter===null?'אין נתונים':metric.averageAfter.toFixed(1)+' שעות'} ({metric.afterSamples}/{metric.assignments})</p>
-                <p className="text-emerald-950">
-                  יחס סך המנוחה למשך המשימה: {metric.ratio===null?'אין מדגם מלא':metric.ratio.toFixed(2)+'×'} · ערך ייחוס: 2×
-                </p>
-                <p className="text-xs text-stone-600">מבוסס על {metric.bothSamples} מתוך {metric.assignments} משימות עם שני שכנים מתועדים.</p>
-              </div>
+            {runReport.filled > 0 && (
+              <dl className="grid grid-cols-2 gap-2 rounded-xl bg-emerald-50 p-3">
+                <dt>איזון שעות</dt><dd>{Math.round((1-runReport.quality.hours)*100)}%</dd>
+                <dt>איזון משימות</dt><dd>{Math.round((1-runReport.quality.count)*100)}%</dd>
+              </dl>
+            )}
+            <p className="text-xs text-stone-600">מדדי האיזון הם ציונים יחסיים של הפיזור, ולא אחוז האנשים ששובצו.</p>
+            <h3 className="font-semibold">מנוחה במשמרות מלאות</h3>
+            <p className="text-xs text-stone-600">משמרות שבהן נדרשת מנוחה לפני ואחרי באורך השווה למשמרת עצמה. יחס המנוחה הוא סך המנוחה חלקי משך המשמרת; 2× הוא ערך ייחוס בלבד.</p>
+            {!runReport.restByCategory?.some(metric=>metric.focus) && <p>אין משמרות מתאימות במדגם.</p>}
+            {runReport.restByCategory?.filter(metric=>metric.focus).map(metric=>(
+              <RestMetricCard key={[metric.categoryId,metric.durationHours,metric.requiredBefore,metric.requiredAfter].join('|')} metric={metric}/>
             ))}
-            <p className="text-xs text-emerald-800">יחס תכנוני משתמש בגבולות תקופת התכנון כשחסר שיבוץ סמוך; היחסים לפי משימה מחושבים רק כששני השכנים מתועדים.</p>
+            <details className="rounded-xl border border-emerald-200 p-3">
+              <summary className="cursor-pointer font-medium">משימות נוספות ונתוני תכנון</summary>
+              <div className="mt-3 flex flex-col gap-3">
+                <p>יחס מנוחה תכנוני לכלל המשימות: {runReport.planningRestRatio==null?'אין נתונים':runReport.planningRestRatio.toFixed(2)+'×'}</p>
+                <p className="text-xs text-stone-600">זהו אומדן חישובי המשתמש גם בגבולות תקופת התכנון, ואינו מדידה של מנוחה בפועל.</p>
+                {runReport.restByCategory?.filter(metric=>!metric.focus).map(metric=>(
+                  <RestMetricCard key={[metric.categoryId,metric.durationHours,metric.requiredBefore,metric.requiredAfter].join('|')} metric={metric}/>
+                ))}
+              </div>
+            </details>
+            <p className="text-xs text-stone-600">הממוצעים ומדדי המינימום מתייחסים רק לפערים בין שיבוצים מתועדים. נתון חסר אינו נחשב למנוחה.</p>
             <p className="text-xs text-emerald-800">אזור זמן שרת: {runReport.timezone}</p>
             {runReport.unfilled.map((hole,index)=>(
               <div key={index} className="rounded-xl border border-amber-200 p-3">
@@ -1195,4 +1231,5 @@ export function Assignments() {
     </div>
   )
 }
+
 

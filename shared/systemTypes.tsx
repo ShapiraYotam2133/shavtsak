@@ -346,6 +346,26 @@ export type MissionOccurrenceRecord = {
     restAdvisory?: boolean
 }
 
+export type RestCategorySummary = {
+    categoryId: string
+    label: string
+    durationHours: number
+    assignments: number
+    beforeSamples: number
+    afterSamples: number
+    bothSamples: number
+    averageBefore: number | null
+    averageAfter: number | null
+    ratio: number | null
+    requiredBefore?: number | null
+    requiredAfter?: number | null
+    focus?: boolean
+    minBefore?: number | null
+    minAfter?: number | null
+    beforeMeetingMinimum?: number | null
+    afterMeetingMinimum?: number | null
+}
+
 export type ScheduleRunReport = {
     required: number
     filled: number
@@ -356,9 +376,7 @@ export type ScheduleRunReport = {
     score: number
     quality: { rest: number; hours: number; count: number }
     planningRestRatio?: number | null
-    restByCategory?: { categoryId: string; label: string; durationHours: number; assignments: number;
-        beforeSamples: number; afterSamples: number; bothSamples: number; averageBefore: number | null;
-        averageAfter: number | null; ratio: number | null }[]
+    restByCategory?: RestCategorySummary[]
     unfilled: {
         jobId: string
         jobName: string
@@ -394,3 +412,4 @@ export type EntryResponse = {
     authenticationId: string
     payload: EntryPayload
 }
+
