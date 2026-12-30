@@ -1,15 +1,14 @@
 import type { MissionRecord } from '@shared/systemTypes.tsx'
 import { scheduledDays } from '@shared/systemTypes.tsx'
 import { normalizeTaskName } from '@shared/importMatching.ts'
+import { importCellKey, validImportInterval } from '@shared/importDraftTiming.ts'
 
 export type GridInput = { task:string; start:string; end:string }
 export type ImportCell = { key:string; task:string; start:string; end:string; indices:number[] }
 export type GridColumn = { label:string; cells:ImportCell[] }
 
 export const normalized = normalizeTaskName
-export const validInterval = (start:string,end:string) =>
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(end) &&
-  Number.isFinite(Date.parse(start)) && Number.isFinite(Date.parse(end)) && end>start
+export const validInterval = validImportInterval
 
 export function localDateTime(d:Date):string {
   const two=(value:number)=>String(value).padStart(2,'0')
@@ -57,7 +56,7 @@ export function makeImportGrid(rows:GridInput[]){
   const invalid:number[]=[]
   rows.forEach((row,index)=>{
     if(!validInterval(row.start,row.end)){invalid.push(index);return}
-    const key=JSON.stringify([row.task,row.start,row.end])
+    const key=importCellKey(row)
     let cell=grouped.get(key)
     if(!cell){cell={key,task:row.task,start:row.start,end:row.end,indices:[]};grouped.set(key,cell)}
     cell.indices.push(index)

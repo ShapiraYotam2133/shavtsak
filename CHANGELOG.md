@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Display a Hebrew recovery message if the browser cannot load the image recognition module after a deployment; do not reload automatically or discard the draft.
+
+- Allow explicit per-row time edits or copying a selected definition’s time range directly in the historical grid; preserve source text and invalidate affected draft approvals.
+
 - Normalize punctuation variants of Hebrew task abbreviations in historical import matching, without loosening personal-name matching or changing stored names.
 
 - Explain row-level draft approval blockers and allow reversible exclusion of non-importable source lines. Improve browser OCR of titled tables, explicit merged-cell clock ranges, role prefixes and unique surname matching; keep mixed-period annotations for review.

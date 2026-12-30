@@ -3,6 +3,7 @@ import type { DirectoryUser, MissionRecord, MissionOccurrenceRecord, ScheduleDat
 import { planningDayWindow } from '@shared/planningWindow.ts'
 import { workState, importMissionsOnDay } from '@shared/historyImportRules.ts'
 import { personCandidates, orderedTaskName } from '@shared/importMatching.ts'
+import { retimeImportDraft, validImportInterval, type DraftInterval } from '@shared/importDraftTiming.ts'
 import { readFirstSheet } from '@shared/excelFuncs.ts'
 import type { ScheduleImportRow, ScheduleImportResult } from '@shared/scheduleImport.ts'
 import { request } from '../../services/api.ts'
@@ -16,6 +17,31 @@ const field='w-full rounded-lg border border-emerald-200 bg-white p-2 text-sm'
 const btn='rounded-xl bg-emerald-700 px-4 py-2 text-white disabled:opacity-40'
 const missionLabel=(m:MissionRecord)=>m.name+' · '+m.startHour+'–'+m.endHour+' · '+(m.minRank===m.maxRank?m.minRank:m.minRank+'–'+m.maxRank)
 function unique<T>(items:T[]):T|undefined{return items.length===1?items[0]:undefined}
+
+
+// Keep temporary time edits local until explicitly applied, so the selected grid cell does not disappear mid-edit.
+function ImportRowTiming({row,range,busy,onApply}:{row:Draft;range:DraftInterval|null;busy:boolean;onApply:(interval:DraftInterval)=>void}){
+  const [start,setStart]=useState(row.start)
+  const [end,setEnd]=useState(row.end)
+  const [editing,setEditing]=useState(false)
+  const valid=validImportInterval(start,end)
+  const sameRange=range?.start===row.start&&range?.end===row.end
+  return <div className="col-span-3 rounded-lg border border-emerald-200 bg-white p-2 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span>שעות השיבוץ בטיוטה: <span dir="ltr">{row.start.replace('T',' ')} – {row.end.replace('T',' ')}</span></span>
+      <div className="flex flex-wrap gap-2">
+        {range&&!sameRange&&<button type="button" disabled={busy} className="rounded-lg border border-emerald-600 p-2 text-emerald-800" onClick={()=>onApply(range)}>השתמש בשעות המשימה ({range.start.slice(11)}–{range.end.slice(11)})</button>}
+        <button type="button" disabled={busy} className="rounded-lg border p-2" onClick={()=>setEditing(!editing)}>{editing?'סגירת עריכת שעות':'קביעת שעות ידנית'}</button>
+      </div>
+    </div>
+    {editing&&<div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <label>התחלה בפועל<input type="datetime-local" className={field} value={start} disabled={busy} onChange={e=>setStart(e.target.value)}/></label>
+      <label>סיום בפועל / מתוכנן<input type="datetime-local" className={field} value={end} disabled={busy} onChange={e=>setEnd(e.target.value)}/></label>
+      {!valid&&<p className="text-red-700 sm:col-span-2">הסיום חייב להיות אחרי ההתחלה.</p>}
+      <button type="button" className={btn+' sm:col-span-2'} disabled={busy||!valid} onClick={()=>{onApply({start,end});setEditing(false)}}>עדכון השעות בטיוטה</button>
+    </div>}
+  </div>
+}
 
 export function ScheduleImportEditor({people,missions,occurrences,day,onClose,onSaved}:{people:DirectoryUser[];missions:MissionRecord[];occurrences:MissionOccurrenceRecord[];day:string;onClose:()=>void;onSaved:(s:ScheduleData)=>void}){
   const today=localDateTime(new Date()).slice(0,10)
@@ -71,6 +97,18 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   }
   function setDrafts(raw:DetectedRow[]){if(!raw.length||raw.length>400)throw new Error('יש להזין 1–400 שורות');setRows(raw.map(r=>resolve(r)));setApprovedCells([]);setPreview(null);setChecked(false);setSelectedCell(null);setView('grid')}
   function change(i:number,patch:Partial<Draft>){invalidateCell(i);setRows(old=>old.map((r,j)=>j===i?{...r,...patch,...(patch.missionId?{roleLabel:roleFor(r,patch.missionId)}:{})}:r));setPreview(null);setChecked(false)}
+  function changeTiming(i:number,interval:DraftInterval){
+    const changed=retimeImportDraft(rows,i,interval)
+    if(!changed)return
+    setRows(changed.rows)
+    setApprovedCells(old=>old.filter(key=>key!==changed.previousKey&&key!==changed.nextKey))
+    setSelectedCell(changed.nextKey)
+    setPreview(null);setChecked(false)
+  }
+  function rangeFor(row:Draft){
+    const mission=choices(row.day).find(m=>m.id===row.missionId)
+    return mission?missionInterval(mission,row.day):null
+  }
   function loadDefined(){
     const drafts:Draft[]=[]
     const window=planningDayWindow(date)
@@ -112,7 +150,9 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
     try{
       if(file.type.startsWith('image/')){
         setMessage('טוען מנוע זיהוי מקומי…')
-        const {readScheduleImage}=await import('./scheduleImage.ts')
+        const {readScheduleImage}=await import('./scheduleImage.ts').catch(()=>{
+          throw new Error('מנוע זיהוי התמונות לא נטען. ייתכן שהאתר עודכן בזמן שהיה פתוח. לאחר סיום העדכון, רעננו את הדף (Ctrl+F5) ונסו שוב. טיוטה שלא נשמרה תאבד ברענון.')
+        })
         setDrafts(await readScheduleImage(file,date,setMessage))
       }else{parseTable(await readFirstSheet(file))}
       setMessage('ההתאמות הייחודיות מולאו אוטומטית. יש לתקן תאים מסומנים ולסקור את הטבלה לפני אישור מרוכז. לא נשמר דבר.')
@@ -177,13 +217,14 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
           <div><span className="block text-xs text-stone-600">{rows[i].roleLabel||'משימה'}</span><select className={field} disabled={busy||rows[i].excluded} value={rows[i].missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{choices(rows[i].day).map((m,j)=><option key={m.id+'-'+j} value={m.id}>{missionLabel(m)}</option>)}</select></div>
           <button disabled={busy} aria-label={rows[i].excluded?'החזרת שורה לייבוא':'לא לייבא שורה'} title={rows[i].excluded?'החזרה לייבוא':'לא לייבא'} onClick={()=>change(i,{excluded:!rows[i].excluded,...(rows[i].excluded&&rows[i].explicitRole==='driver'?{reviewNote:'יש לבחור תפקיד מתאים לנהיגה'}:{})})}>{rows[i].excluded?'↶':'×'}</button>
           {rows[i].excluded?<p className="col-span-3 rounded bg-stone-100 p-1 text-xs text-stone-600">לא לייבוא — אפשר להחזיר באמצעות החץ.</p>:<>
+            <ImportRowTiming key={JSON.stringify([i,rows[i].day,rows[i].start,rows[i].end,rows[i].missionId])} row={rows[i]} range={rangeFor(rows[i])} busy={busy} onApply={interval=>changeTiming(i,interval)}/>
             {rowIssues[i].length>0&&<ul className="col-span-3 list-disc pr-5 text-xs text-red-800">{rowIssues[i].map(reason=><li key={reason}>{reason}</li>)}</ul>}
             {rows[i].reviewNote&&<button className="col-span-3 rounded border border-amber-500 bg-white p-1 text-xs" disabled={busy} onClick={()=>change(i,{reviewNote:undefined})}>בדקתי את הטקסט והשעות בשורה זו</button>}
             {preview?.rows[resultIndices.indexOf(i)]?.message&&<p className="col-span-3 text-xs">{preview.rows[resultIndices.indexOf(i)].message}</p>}
           </>}
         </div>)}
         <button className="mt-2 rounded-lg border bg-white p-2" disabled={busy||rows.length>=400} onClick={()=>addToCell(selected.indices)}>＋ הוספת עובד לתא</button>
-        <button className="mr-2 mt-2 rounded-lg border bg-white p-2" disabled={busy} onClick={()=>setView('list')}>שינוי יום או שעות</button>
+        <button className="mr-2 mt-2 rounded-lg border bg-white p-2" disabled={busy} onClick={()=>setView('list')}>עריכת יום המשימה ברשימה</button>
         {selected.indices.some(i=>reviewIndices.has(i))&&<p className="mt-2 text-sm text-red-800">האישור חסום בגלל השורות המסומנות למעלה. תקנו את הסיבה או סמנו שורה שאינה מיועדת לייבוא.</p>}
         <button className="mr-2 mt-2 rounded-lg bg-emerald-700 p-2 text-white disabled:opacity-40" disabled={busy||!selected.indices.some(i=>active(rows[i])||rows[i].excluded)||selected.indices.some(i=>reviewIndices.has(i))} onClick={()=>{setApprovedCells(old=>[...new Set([...old,selected.key])]);setSelectedCell(null)}}>אישור התא בטיוטה</button>
       </section>}

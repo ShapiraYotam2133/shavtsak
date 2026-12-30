@@ -241,7 +241,10 @@ The browser renders historical import drafts as a time-by-category grid. Multipl
 people sharing an interval occupy a single cell, and the grid aligns different
 durations across rows. Same-category overlapping intervals occupy separate columns.
 Selecting a cell exposes names and mission mappings; detailed edits stay available
-in list view. Resolved cells can be reviewed in bulk, unresolved cells are flagged, and optional cell approval does not write to the database. The sticky footer previews and confirms the entire import. Empty placeholders are not sent to the import API. Automatic mission
+in list view. The row timing editor accepts an explicit custom interval or copies
+the selected occurrence range on request, moves only that draft row, and resets
+affected cell approvals and previews. Server-side historical range checks remain
+unchanged. Resolved cells can be reviewed in bulk, unresolved cells are flagged, and optional cell approval does not write to the database. The sticky footer previews and confirms the entire import. Empty placeholders are not sent to the import API. Automatic mission
 matching requires a unique name/time match, respecting the occurrence date at midnight.
 OCR uses the contiguous clock sequence to locate the table body; an explicit clock
 range at the start of a merged cell may override its visual range. Unique first-

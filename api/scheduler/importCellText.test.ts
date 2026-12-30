@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseCellText,explicitCellClock,cellClockRange} from '../../shared/importCellText.ts';
 import {personCandidates,normalizeTaskName,orderedTaskName} from '../../shared/importMatching.ts';
+import {retimeImportDraft,importCellKey} from '../../shared/importDraftTiming.ts';
 
 test('standalone short clock range in a merged cell is not a person and may cross midnight',()=>{
   const {clock,lines}=parseCellText('10-10\nמפקדת - אדם לדוגמה\nמשתמש נוסף\nנהג קו - חיצוני');
@@ -38,4 +39,21 @@ test('Hebrew task abbreviations normalize OCR punctuation without changing perso
   assert.equal(personCandidates([{name:'מ.ב לדוגמה'}],'מב').length,0);
   assert.equal(orderedTaskName('מ"ב',0,['מ.ב','מפקד מ.ב']),'מפקד מב');
   assert.equal(orderedTaskName('מ"ב',1,['מ.ב','מפקד מ.ב']),'מב');
+});
+
+test('manual time changes move one draft row and invalidate both affected cell keys',()=>{
+  const rows=[
+    {task:'כללי',start:'2026-01-01T08:00',end:'2026-01-01T12:00',memberId:'example-1',missionId:'task-1',sourceText:'מקור'},
+    {task:'כללי',start:'2026-01-01T08:00',end:'2026-01-01T12:00',memberId:'example-2',missionId:'task-2',sourceText:'הערה'},
+  ];
+  const updated=retimeImportDraft(rows,0,{start:'2026-01-01T09:30',end:'2026-01-01T16:00'})!;
+  assert.equal(updated.previousKey,importCellKey(rows[0]));
+  assert.equal(updated.nextKey,importCellKey(updated.rows[0]));
+  assert.notEqual(updated.nextKey,updated.previousKey);
+  assert.equal(updated.rows[0].memberId,rows[0].memberId);
+  assert.equal(updated.rows[0].missionId,rows[0].missionId);
+  assert.equal(updated.rows[0].sourceText,rows[0].sourceText);
+  assert.equal(updated.rows[1],rows[1]);
+  assert.equal(rows[0].start,'2026-01-01T08:00');
+  assert.equal(retimeImportDraft(rows,0,{start:'2026-01-01T16:00',end:'2026-01-01T09:30'}),null);
 });
