@@ -1,6 +1,6 @@
 import { createWorker, PSM } from 'tesseract.js'
 
-export type DetectedRow = { task: string; person: string; start: string; end: string }
+export type DetectedRow = { task: string; person: string; start: string; end: string; positionInCell?:number }
 type Cell = { x: number; y: number; w: number; h: number }
 
 export function lineCenters(scores: number[], threshold: number): number[] {
@@ -97,8 +97,8 @@ export async function readScheduleImage(file:File,date:string,progress:(message:
         if(!covered.length)throw new Error('גבולות התאים אינם תואמים לשעות; יש לבדוק את התמונה')
         const raw=await read({x:c.x,y:ys[k],w:c.w,h:ys[k+1]-ys[k]})
         const names=raw.split('\n').map(t=>t.trim()).filter(Boolean)
-        for(const person of names.length?names:['']){
-          out.push({task:task.replace(/\n/g,' '),person,start:localDate(date,covered[0].start),end:localDate(date,covered.at(-1)!.end)})
+        for(const [position,person] of (names.length?names:['']).entries()){
+          out.push({task:task.replace(/\n/g,' '),person,positionInCell:position,start:localDate(date,covered[0].start),end:localDate(date,covered.at(-1)!.end)})
           if(out.length>400)throw new Error('זוהו יותר מ־400 שורות')
         }
       }
@@ -107,3 +107,4 @@ export async function readScheduleImage(file:File,date:string,progress:(message:
     return out
   } finally { await worker.terminate() }
 }
+

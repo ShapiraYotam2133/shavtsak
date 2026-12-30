@@ -1,0 +1,24 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {personCandidates,orderedTaskName,normalizeImportText} from '../../shared/importMatching.ts';
+
+test('unique first names resolve to full names; ambiguous first names never guess',()=>{
+  const people=[{name:'אדם לדוגמה'},{name:'נועה ראשונה'},{name:'נועה שנייה'},{name:'נועה'}];
+  assert.deepEqual(personCandidates(people,' אדם ').map(p=>p.name),['אדם לדוגמה']);
+  assert.equal(personCandidates(people,'נועה').length,3);
+  assert.deepEqual(personCandidates(people,'נועה  ראשונה').map(p=>p.name),['נועה ראשונה']);
+  assert.equal(personCandidates(people,'אד').length,0);
+  assert.equal(personCandidates(people,'').length,0);
+});
+test('ordered OCR lines map first to existing paired role and remaining lines to base task',()=>{
+  const names=['קבוצה א׳','מפקד קבוצה א׳','משימה נפרדת','קבוצה א׳ נוספת'];
+  assert.equal(orderedTaskName('קבוצה א\u0027',0,names),'מפקד קבוצה א');
+  assert.equal(orderedTaskName('קבוצה א\u0027',1,names),'קבוצה א');
+  assert.equal(orderedTaskName('קבוצה א הערה',2,names),'קבוצה א');
+  assert.equal(orderedTaskName('משימה נפרדת',0,names),'משימה נפרדת');
+  assert.equal(orderedTaskName('קבוצה א׳ נוספת',0,names),'קבוצה א׳ נוספת');
+  assert.equal(orderedTaskName('קבוצה א׳',undefined,names),'קבוצה א׳');
+  assert.equal(orderedTaskName('קבוצה א',0,['קבוצה א']),'קבוצה א');
+  assert.equal(orderedTaskName('קבוצה א ארוכה הערה',0,['קבוצה א','מפקד קבוצה א','קבוצה א ארוכה','מפקד קבוצה א ארוכה']),'קבוצה א ארוכה הערה');
+  assert.equal(normalizeImportText('  קבוצה  א׳ '),'קבוצה א');
+});

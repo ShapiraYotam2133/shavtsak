@@ -9,7 +9,7 @@
     "empty_db_test": "tsx db/scripts/empty_db_test.ts",
     "run_seed_test": "tsx db/scripts/run_seed_test.ts",
     "init_test": "tsx db/scripts/init_test.ts",
-    "test:timeline": "node --import tsx --test scheduler/assignmentTimeline.test.ts scheduler/missionOccurrence.test.ts scheduler/livePlanning.test.ts scheduler/missionLifecycle.test.ts scheduler/attendance.test.ts scheduler/boundedSearch.test.ts scheduler/restQuality.test.ts scheduler/historyImport.test.ts scheduler/planningWindow.test.ts",
+    "test:timeline": "node --import tsx --test scheduler/assignmentTimeline.test.ts scheduler/missionOccurrence.test.ts scheduler/livePlanning.test.ts scheduler/missionLifecycle.test.ts scheduler/attendance.test.ts scheduler/boundedSearch.test.ts scheduler/restQuality.test.ts scheduler/historyImport.test.ts scheduler/planningWindow.test.ts scheduler/importMatching.test.ts",
     "migrate:segments": "node --import tsx db/scripts/migrate_assignment_segments.ts"
   },
   "dependencies": {
@@ -26,5 +26,6 @@
     "typescript": "~6.0.3"
   }
 }
+
 
 

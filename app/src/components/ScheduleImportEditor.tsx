@@ -1,16 +1,17 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { DirectoryUser, MissionRecord, MissionOccurrenceRecord, ScheduleData } from '@shared/systemTypes.tsx'
 import { planningDayWindow } from '@shared/planningWindow.ts'
 import { workState, importMissionsOnDay } from '@shared/historyImportRules.ts'
+import { personCandidates, orderedTaskName } from '@shared/importMatching.ts'
 import { readFirstSheet } from '@shared/excelFuncs.ts'
 import type { ScheduleImportRow, ScheduleImportResult } from '@shared/scheduleImport.ts'
 import { request } from '../../services/api.ts'
 import { getSchedule } from '../../services/scheduleService.tsx'
 import type { DetectedRow } from './scheduleImage.ts'
-import { makeImportGrid, missionInterval, missionMatches, normalized, localDateTime, shiftImportDay } from './scheduleImportGrid.ts'
+import { makeImportGrid, missionInterval, missionMatches, localDateTime, shiftImportDay } from './scheduleImportGrid.ts'
 import { ScheduleImportGrid } from './ScheduleImportGrid.tsx'
 
-type Draft = DetectedRow & { missionId:string; memberId:string; day:string }
+type Draft = DetectedRow & { missionId:string; memberId:string; day:string; roleLabel?:string }
 const field='w-full rounded-lg border border-emerald-200 bg-white p-2 text-sm'
 const btn='rounded-xl bg-emerald-700 px-4 py-2 text-white disabled:opacity-40'
 const missionLabel=(m:MissionRecord)=>m.name+' · '+m.startHour+'–'+m.endHour+' · '+(m.minRank===m.maxRank?m.minRank:m.minRank+'–'+m.maxRank)
@@ -31,18 +32,30 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   const [view,setView]=useState<'grid'|'list'>('grid')
   const [selectedCell,setSelectedCell]=useState<string|null>(null)
   const [resultIndices,setResultIndices]=useState<number[]>([])
-  const selected=makeImportGrid(rows).cells.find(c=>c.key===selectedCell)
+  const [approvedCells,setApprovedCells]=useState<string[]>([])
+  const cellEditor=useRef<HTMLElement>(null)
+  const grid=makeImportGrid(rows)
+  const selected=grid.cells.find(c=>c.key===selectedCell)
+  useEffect(()=>{if(selectedCell)cellEditor.current?.scrollIntoView({block:'nearest'})},[selectedCell,view])
   const active=(r:Draft)=>Boolean(r.person||r.memberId)
   const errorIndices=new Set(preview?.rows.filter(r=>r.action==='error').map(r=>resultIndices[r.index])??[])
+  const unresolved=new Set(rows.flatMap((r,i)=>active(r)&&(!people.some(p=>p.name===r.memberId)||!choices(r.day).some(m=>m.id===r.missionId)||!workState(Date.parse(r.start),Date.parse(r.end),Date.now()))?[i]:[]))
+  const reviewIndices=new Set([...errorIndices,...unresolved])
+  const nextReview=()=>{const cell=grid.cells.find(c=>c.indices.some(i=>reviewIndices.has(i)));if(cell){setView('grid');setSelectedCell(cell.key);cellEditor.current?.scrollIntoView({block:'nearest'})}else setView('list')}
+  const invalidateCell=(i:number)=>{const cell=grid.cells.find(c=>c.indices.includes(i));if(cell)setApprovedCells(old=>old.filter(key=>key!==cell.key))}
+  const catalogNames=[...missions.map(m=>m.name),...occurrences.map(o=>o.name)]
+  function roleFor(row:Draft,missionId:string){return choices(row.day).find(m=>m.id===missionId)?.name??row.roleLabel}
+  function suggestedNames(r:Draft){return r.person&&!r.memberId?personCandidates(people,r.person):[]}
   function resolve(raw:DetectedRow):Draft{
-    const match=unique(people.filter(p=>normalized(p.name)===normalized(raw.person)))
+    const match=unique(personCandidates(people,raw.person))
     const startDay=raw.start.slice(0,10)
     const candidates=[...choices(startDay),...choices(shiftImportDay(startDay,-1))]
-    const matchMission=unique(missionMatches(candidates,raw.task,raw.start,raw.end))
-    return {...raw,memberId:match?.name??'',missionId:matchMission?.mission.id??'',day:matchMission?.day??startDay}
+    const roleLabel=orderedTaskName(raw.task,raw.positionInCell,catalogNames)
+    const matchMission=unique(missionMatches(candidates,roleLabel,raw.start,raw.end))
+    return {...raw,memberId:match?.name??'',missionId:matchMission?.mission.id??'',day:matchMission?.day??startDay,roleLabel:matchMission?.mission.name??roleLabel}
   }
-  function setDrafts(raw:DetectedRow[]){if(!raw.length||raw.length>400)throw new Error('יש להזין 1–400 שורות');setRows(raw.map(resolve));setPreview(null);setChecked(false);setSelectedCell(null);setView('grid')}
-  function change(i:number,patch:Partial<Draft>){setRows(old=>old.map((r,j)=>j===i?{...r,...patch}:r));setPreview(null);setChecked(false)}
+  function setDrafts(raw:DetectedRow[]){if(!raw.length||raw.length>400)throw new Error('יש להזין 1–400 שורות');setRows(raw.map(resolve));setApprovedCells([]);setPreview(null);setChecked(false);setSelectedCell(null);setView('grid')}
+  function change(i:number,patch:Partial<Draft>){invalidateCell(i);setRows(old=>old.map((r,j)=>j===i?{...r,...patch,...(patch.missionId?{roleLabel:roleFor(r,patch.missionId)}:{})}:r));setPreview(null);setChecked(false)}
   function loadDefined(){
     const drafts:Draft[]=[]
     const window=planningDayWindow(date)
@@ -59,19 +72,20 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
     }
     if(!drafts.length){setMessage('אין משימות מוגדרות בתאריך זה. ניתן להגדיר אותן בניהול משימות או לטעון צילום.');return}
     if(drafts.length>400){setMessage('יותר מדי תאים לתאריך אחד');return}
-    setRows(drafts);setSelectedCell(null);setPreview(null);setChecked(false);setView('grid')
+    setRows(drafts);setApprovedCells([]);setSelectedCell(null);setPreview(null);setChecked(false);setView('grid')
     setMessage('בחרו תא והזינו רק את מי שכבר התחיל לעבוד. תאים ריקים לא יישמרו. משימות החוצות את גבול היום מוצגות במלואן.')
   }
   function remove(i:number){
-    setRows(old=>old.filter((_,j)=>j!==i));setPreview(null);setChecked(false)
+    invalidateCell(i);setRows(old=>old.filter((_,j)=>j!==i));setPreview(null);setChecked(false)
   }
   function addToCell(indices:number[]){
     if(rows.length>=400)return
     const first=rows[indices[0]]
-    setRows(old=>[...old,{...first,person:'',memberId:''}]);setPreview(null);setChecked(false)
+    const draft=first.positionInCell===undefined?{...rows[indices.at(-1)!],person:'',memberId:''}:resolve({...first,person:'',positionInCell:indices.length})
+    invalidateCell(indices[0]);setRows(old=>[...old,draft]);setPreview(null);setChecked(false)
   }
   function cellMission(indices:number[],missionId:string){
-    setRows(old=>old.map((row,i)=>indices.includes(i)?{...row,missionId}:row));setPreview(null);setChecked(false)
+    invalidateCell(indices[0]);setRows(old=>old.map((row,i)=>indices.includes(i)?{...row,missionId,roleLabel:roleFor(row,missionId)}:row));setPreview(null);setChecked(false)
   }
   function parseTable(data:readonly (readonly unknown[])[]){
     const header=data[0]?.map(x=>String(x).trim())??[]
@@ -89,7 +103,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
         const {readScheduleImage}=await import('./scheduleImage.ts')
         setDrafts(await readScheduleImage(file,date,setMessage))
       }else{parseTable(await readFirstSheet(file))}
-      setMessage('יש לבדוק את התאים ולתקן שמות שלא זוהו. לא נשמר דבר.')
+      setMessage('ההתאמות הייחודיות מולאו אוטומטית. יש לתקן תאים מסומנים ולסקור את הטבלה לפני אישור מרוכז. לא נשמר דבר.')
     }catch(e){setMessage(e instanceof Error?e.message:'הקריאה נכשלה')}finally{setBusy(false)}
   }
   async function submit(apply:boolean){
@@ -98,6 +112,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
     try{
       const indexes=rows.map((r,i)=>active(r)?i:-1).filter(i=>i>=0)
       if(!indexes.length)throw new Error('יש לבחור לפחות עובד אחד')
+      if(!apply&&unresolved.size){nextReview();throw new Error('יש להשלים את '+unresolved.size+' השורות המסומנות לפני בדיקה')}
       const data:ScheduleImportRow[]=apply?validatedData:indexes.map(i=>{
         const r=rows[i]
         if(!people.some(p=>p.name===r.memberId)||!r.missionId||!r.day||!r.start||!r.end)throw new Error('יש להשלים את כל השדות')
@@ -114,8 +129,9 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
     }catch(e){setMessage(e instanceof Error?e.message:'הייבוא נכשל')}finally{setBusy(false)}
   }
   return <div role="dialog" aria-modal="true" aria-label="ייבוא שיבוצים קודמים" dir="rtl" className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/40 p-3">
-    <div className="flex max-h-[92dvh] w-full max-w-7xl flex-col gap-3 overflow-auto rounded-2xl bg-white p-4 shadow-xl">
+    <div className="flex max-h-[92dvh] w-full max-w-7xl flex-col gap-3 overflow-hidden rounded-2xl bg-white p-4 shadow-xl">
       <div className="flex justify-between"><h2 className="text-xl font-bold">ייבוא שיבוצים קודמים</h2><button disabled={busy} onClick={onClose}>סגירה ×</button></div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
       <p className="text-sm">אפשר לטעון צילום של טבלה או Excel. יש לבחור את התאריך הראשון בתמונה. הזיהוי מתבצע בדפדפן; התמונה אינה נשלחת לשרת.</p>
       <label>תאריך השיבוץ <input className={field} type="date" max={today} value={date} onChange={e=>setDate(e.target.value)} disabled={busy||rows.length>0}/></label>
       <label className="flex gap-2 text-sm"><input type="checkbox" checked={allowEarlier} disabled={busy||rows.length>0} onChange={e=>{setAllowEarlier(e.target.checked);setPreview(null);setChecked(false)}}/> שימוש בתבניות הקיימות גם לתאריכים שלפני הגדרתן (יש לוודא שהן מתאימות לעבודה שבוצעה)</label>
@@ -127,15 +143,16 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       {rows.length>0&&<div className="flex flex-wrap items-center gap-2">
         <button className={view==='grid'?btn:'rounded-xl border p-2'} onClick={()=>setView('grid')} disabled={busy}>טבלת משמרות</button>
         <button className={view==='list'?btn:'rounded-xl border p-2'} onClick={()=>setView('list')} disabled={busy}>רשימה / עריכת שעות</button>
-        <span className="text-sm">{rows.filter(active).length} שיבוצים לבדיקה</span>
-        <button className="mr-auto rounded-lg border p-2 text-red-700" disabled={busy} onClick={()=>{if(window.confirm('לנקות את הטבלה שלא נשמרה?')){setRows([]);setSelectedCell(null);setPreview(null);setChecked(false)}}}>ניקוי טיוטה</button>
+        <span className="text-sm">{rows.filter(active).length} שיבוצים · {rows.filter(active).length-reviewIndices.size} מותאמים ראשונית · {reviewIndices.size} דורשים תיקון</span>
+        {reviewIndices.size>0&&<button className="rounded-lg border border-amber-500 p-2 text-amber-900" disabled={busy} onClick={nextReview}>מעבר לתא שדורש תיקון</button>}
+        <button className="mr-auto rounded-lg border p-2 text-red-700" disabled={busy} onClick={()=>{if(window.confirm('לנקות את הטבלה שלא נשמרה?')){setRows([]);setApprovedCells([]);setSelectedCell(null);setPreview(null);setChecked(false)}}}>ניקוי טיוטה</button>
       </div>}
-      {view==='grid'&&<ScheduleImportGrid rows={rows} selected={selectedCell} errors={errorIndices} onSelect={key=>{if(!busy)setSelectedCell(key)}}/>}
-      {view==='grid'&&selected&&<section className="rounded-xl border border-emerald-300 bg-emerald-50 p-3">
+      {view==='grid'&&<ScheduleImportGrid rows={rows} selected={selectedCell} errors={reviewIndices} approved={new Set(approvedCells)} onSelect={key=>{if(!busy)setSelectedCell(key)}}/>}
+      {view==='grid'&&selected&&<section ref={cellEditor} className="rounded-xl border border-emerald-300 bg-emerald-50 p-3">
         <div className="flex justify-between"><h3 className="font-bold">{selected.task||'תא ללא שם'}</h3><button disabled={busy} onClick={()=>setSelectedCell(null)}>סגירה ×</button></div>
         <p dir="ltr" className="text-right text-sm">{selected.start.replace('T',' ')} – {selected.end.replace('T',' ')}</p>
         {Date.parse(selected.end)>Date.now()&&<p className="text-sm text-amber-800">שעת סיום מתוכננת בלבד</p>}
-        <label className="text-sm">משימה לכל התא (אופציונלי)
+        <label className="text-sm">שינוי משימה לכל התא (מחליף גם חלוקת תפקידים)
           <select className={field} disabled={busy} value="" onChange={e=>{if(e.target.value)cellMission(selected.indices,e.target.value)}}>
             <option value="">בחר משימה לכל השמות בתא</option>
             {choices(rows[selected.indices[0]].day).filter(m=>selected.indices.every(i=>choices(rows[i].day).some(x=>x.id===m.id))).map((m,i)=><option key={m.id+'-'+i} value={m.id}>{missionLabel(m)}</option>)}
@@ -143,23 +160,25 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
         </label>
         {selected.indices.map(i=><div key={i} className="mt-2 grid grid-cols-[1fr_1fr_auto] items-center gap-2">
           <div><span className="block text-xs text-stone-600">{rows[i].person?'זוהה: '+rows[i].person:(choices(rows[i].day).find(m=>m.id===rows[i].missionId)?.minRank||'בחירת עובד')}</span>
-            <input className={field} list="import-people" disabled={busy} placeholder="הקלידו שם" value={rows[i].memberId} onChange={e=>change(i,{memberId:e.target.value})}/></div>
-          <div><span className="block text-xs text-stone-600">משימה</span><select className={field} disabled={busy} value={rows[i].missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{choices(rows[i].day).map((m,j)=><option key={m.id+'-'+j} value={m.id}>{missionLabel(m)}</option>)}</select></div>
+            <input className={field} list="import-people" disabled={busy} placeholder="הקלידו שם" value={rows[i].memberId} onChange={e=>change(i,{memberId:e.target.value})}/>
+            {suggestedNames(rows[i]).length>1&&<div className="flex flex-wrap gap-1">{suggestedNames(rows[i]).map(p=><button key={p.name} type="button" className="rounded border bg-white p-1 text-xs" onClick={()=>change(i,{memberId:p.name})} disabled={busy}>{p.name}</button>)}</div>}</div>
+          <div><span className="block text-xs text-stone-600">{rows[i].roleLabel||'משימה'}</span><select className={field} disabled={busy} value={rows[i].missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{choices(rows[i].day).map((m,j)=><option key={m.id+'-'+j} value={m.id}>{missionLabel(m)}</option>)}</select></div>
           <button disabled={busy} aria-label="הסרת עובד" onClick={()=>remove(i)}>×</button>
           {preview?.rows[resultIndices.indexOf(i)]?.message&&<p className="col-span-3 text-xs">{preview.rows[resultIndices.indexOf(i)].message}</p>}
         </div>)}
         <button className="mt-2 rounded-lg border bg-white p-2" disabled={busy||rows.length>=400} onClick={()=>addToCell(selected.indices)}>＋ הוספת עובד לתא</button>
         <button className="mr-2 mt-2 rounded-lg border bg-white p-2" disabled={busy} onClick={()=>setView('list')}>שינוי יום או שעות</button>
+        <button className="mr-2 mt-2 rounded-lg bg-emerald-700 p-2 text-white disabled:opacity-40" disabled={busy||!selected.indices.some(i=>active(rows[i]))||selected.indices.some(i=>reviewIndices.has(i))} onClick={()=>{setApprovedCells(old=>[...new Set([...old,selected.key])]);setSelectedCell(null)}}>אישור התא בטיוטה</button>
       </section>}
       {view==='list'&&
 <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm"><thead><tr>{['מקור','משימה','יום המשימה','משתמש','התחלה','סיום','בדיקה',''].map((x,i)=><th key={i}>{x}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i} className="border-t border-emerald-100">
-      <td className="max-w-36 break-words">{r.task}<br/>{r.person}</td>
+      <td className="max-w-36 break-words">{r.task}<br/>{r.roleLabel&&r.roleLabel!==r.task&&<span className="text-xs">{r.roleLabel}<br/></span>}{r.person}</td>
       <td><select className={field} disabled={busy} value={r.missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{choices(r.day).map(m=><option key={m.id} value={m.id}>{missionLabel(m)}</option>)}</select></td>
       <td><input className={field} type="date" max={today} disabled={busy} value={r.day} onChange={e=>change(i,{day:e.target.value,missionId:''})}/></td>
       <td><input className={field} list="import-people" disabled={busy} placeholder="חיפוש שם" value={r.memberId} onChange={e=>change(i,{memberId:e.target.value})}/></td>
       <td><input className={field} type="datetime-local" disabled={busy} value={r.start} onChange={e=>change(i,{start:e.target.value})}/></td>
       <td><input className={field} type="datetime-local" disabled={busy} value={r.end} onChange={e=>change(i,{end:e.target.value})}/></td>
-      <td className={preview?.rows[resultIndices.indexOf(i)]?.action==='error'?'text-red-700':'text-emerald-800'}>{preview?.rows[resultIndices.indexOf(i)]?.message}</td><td><button disabled={busy} aria-label="הסרת שורה" onClick={()=>{setRows(old=>old.filter((_,j)=>j!==i));setPreview(null);setChecked(false)}}>×</button></td>
+      <td className={reviewIndices.has(i)?'text-red-700':'text-emerald-800'}>{preview?.rows[resultIndices.indexOf(i)]?.message??(unresolved.has(i)?'דורש תיקון':active(r)?'מותאם':'')}</td><td><button disabled={busy} aria-label="הסרת שורה" onClick={()=>remove(i)}>×</button></td>
       </tr>)}</tbody></table></div>}
       <datalist id="import-people">{people.map(p=><option key={p.name} value={p.name}/>)}</datalist>
       <button className="self-start rounded-lg border p-2" disabled={busy||rows.length>=400} onClick={()=>{setRows(old=>[...old,{task:'',person:'',start:date+'T08:00',end:date+'T12:00',day:date,missionId:'',memberId:''}]);setPreview(null);setChecked(false);setView('list')}}>+ שורה</button>
@@ -167,8 +186,12 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
         <p>חדש: {preview.rows.filter(r=>r.action==='create').length} · אימות קיים: {preview.rows.filter(r=>r.action==='confirm').length} · כבר מתועד: {preview.rows.filter(r=>r.action==='duplicate').length} · שגיאות: {preview.rows.filter(r=>r.action==='error').length}</p>
         {validatedData.some(r=>r.inProgress)&&<p>מתוכם {validatedData.filter(r=>r.inProgress).length} בעיצומם — שעת הסיום אינה מסומנת כעבודה שבוצעה.</p>}
       </div>}
-      <label className="flex gap-2"><input type="checkbox" disabled={busy||!preview||preview.rows.some(r=>r.action==='error')} checked={checked} onChange={e=>setChecked(e.target.checked)}/> אישרתי את השעות שבוצעו בפועל. בשיבוצים בעיצומם אישרתי את ההתחלה בלבד ואת שעת הסיום המתוכננת.</label>
-      <div className="flex gap-2"><button className={btn} disabled={busy||!rows.some(active)} onClick={()=>void submit(false)}>בדיקת ייבוא</button><button className={btn} disabled={busy||!checked||!preview||preview.rows.some(r=>r.action==='error')} onClick={()=>void submit(true)}>שמירת שיבוצים</button></div>
+      </div>
+      <div className="shrink-0 flex flex-col gap-2 border-t border-emerald-200 bg-white pt-2">
+      <label className="flex gap-2 text-xs"><input type="checkbox" disabled={busy||!preview||reviewIndices.size>0||preview.rows.some(r=>r.action==='error')} checked={checked} onChange={e=>setChecked(e.target.checked)}/> אישרתי את השעות שבוצעו בפועל. בשיבוצים בעיצומם אישרתי את ההתחלה בלבד ואת שעת הסיום המתוכננת.</label>
+      <div className="flex gap-2"><button className={btn} disabled={busy||!rows.some(active)} onClick={()=>void submit(false)}>בדיקת ייבוא</button><button className={btn} disabled={busy||!checked||!preview||reviewIndices.size>0||preview.rows.some(r=>r.action==='error')} onClick={()=>void submit(true)}>אישור ושמירת כל השיבוצים</button></div>
+      </div>
     </div></div>
 }
+
 

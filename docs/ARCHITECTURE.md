@@ -210,7 +210,7 @@ The schedule import workflow accepts a structured Excel/TSV table or an image of
 straight, ruled table. Hebrew/English OCR runs in the browser using locally served
 Tesseract assets; the original image is never posted to the API. OCR is approximate:
 all detected rows require review and explicit person, existing mission, and occurrence
-date selection. The user's local timezone must match the app calendar timezone.
+date selection. Unambiguous full-name or first-name matches populate person fields locally; ambiguous names require review. Ordered lines from a photographed cell map the first name to a paired catalog role named “מפקד” followed by the base task name; subsequent lines map to the base task. This inference applies only to image input and is never a substitute for review. The user's local timezone must match the app calendar timezone.
 The API previews and commits the same validation independently, in a transaction,
 rejecting overlaps, out-of-range dates, over-capacity rows, and work not yet started. An explicitly confirmed in-progress import records the actual start, locks the planned range, and does not record an actual end.
 Exact historic records are idempotent. Confirmed timestamps contribute to fairness;
@@ -241,7 +241,7 @@ The browser renders historical import drafts as a time-by-category grid. Multipl
 people sharing an interval occupy a single cell, and the grid aligns different
 durations across rows. Same-category overlapping intervals occupy separate columns.
 Selecting a cell exposes names and mission mappings; detailed edits stay available
-in list view. Empty placeholders are not sent to the import API. Automatic mission
+in list view. Resolved cells can be reviewed in bulk, unresolved cells are flagged, and optional cell approval does not write to the database. The sticky footer previews and confirms the entire import. Empty placeholders are not sent to the import API. Automatic mission
 matching requires a unique name/time match, respecting the occurrence date at midnight.
 Existing mission definitions can also populate a blank grid for a selected 05:00-to-05:00 planning day, including full intersecting shifts that have started. Exact repeats are deduplicated and in-progress records can later be confirmed as completed. Preview shows distinct new, confirmed, duplicate and error counts.
 
@@ -274,5 +274,6 @@ occurrences are marked cancelled, and active planned spans are shortened at the
 stop timestamp. A stop does not infer actual attendance. Cancelled occurrences
 remain materialized keys but cannot generate new work. Stopped definitions are
 hidden by default on the mission screen and cannot be reopened by editing.
+
 
 

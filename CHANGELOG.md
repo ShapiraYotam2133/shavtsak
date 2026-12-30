@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Autofill unique first-name matches in historical imports, suggest ambiguous matches without guessing, map ordered OCR cell lines to paired catalog roles, and provide cell-level draft approval with a persistent batch validation and save footer.
+
 - Improve historical assignment import: select past planning dates, optionally reuse recurring templates before their start date, preserve actual occurrence snapshots, include explicitly confirmed in-progress rows without marking the planned end as actual, and preview import counts. Exact reimports remain idempotent.
 
 - Run and display a selected 05:00-to-05:00 planning day, defaulting to tomorrow, while preserving full overnight assignment ranges and checking attendance through their actual end.
@@ -57,5 +59,6 @@
 - Highlight full-length assignments whose configured minimum rest matches the assignment duration on both sides; keep other assignments and the horizon-based planning estimate under expandable details.
 - Include known-gap minimum, average and minimum-rest compliance counts per side. Do not treat unknown gaps as measurements or mix different rest requirements in one group.
 - Leave scheduling, eligibility and the optimization objective unchanged.
+
 
 
