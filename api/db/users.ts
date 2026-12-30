@@ -33,12 +33,13 @@ const users = new Schema<UserDocument>({
   rank: { type: String, default: null },
   qualifications: { type: [String], default: [] },
   status: { type: String, enum: ['home', 'miluim', 'return', 'go'], default: 'home' },
-  status_hours: { type: Number, default: 0, min: 0, max: 23 },
+  status_hours: { type: Number, default: 0, min: 0, max: 1439 / 60 },
   status_timestamp: { type: Date, default: null },
   status_tomorrow: { type: String, enum: ['home', 'miluim', "return", "go"], default: 'home' },
-  status_tomorrow_hours: { type: Number, default: 0, min: 0, max: 23 },
+  status_tomorrow_hours: { type: Number, default: 0, min: 0, max: 1439 / 60 },
   status_day_after_tomorrow: { type: String, enum: ['home', 'miluim', "return", "go"], default: 'home' },
-  status_day_after_tomorrow_hours: { type: Number, default: 0, min: 0, max: 23 },
+  status_day_after_tomorrow_hours: { type: Number, default: 0, min: 0, max: 1439 / 60 },
 }, { collection: 'users' });
 
 export const Users = model<UserDocument>('Users', users);
+

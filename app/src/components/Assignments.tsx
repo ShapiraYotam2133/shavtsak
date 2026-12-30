@@ -5,6 +5,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { listJobs } from '../../services/jobService.tsx'
 import { changeAssignment, createAssignment, deleteAssignment, deleteSchedule, getSchedule, listBlockedAssignments, retimeAssignment, runSchedule, getAvailableMembers, type AvailableMember } from '../../services/scheduleService.tsx'
 import { listUsers } from '../../services/userService.tsx'
+import { attendanceSpan } from '@shared/attendance.ts'
 import { exportAssignmentsExcel } from '@shared/excelFuncs.ts'
 import { scheduledDays, WEEKDAY_LABELS, type DirectoryUser, type MissionRecord, type MissionOccurrenceRecord, type ScheduleData, type Weekday, type ScheduleSlot } from '@shared/systemTypes.tsx'
 import { useBarActions, type BarAction } from './ActionBar.tsx'
@@ -243,23 +244,10 @@ function presenceSpans(person: DirectoryUser): { start: number, end: number }[] 
     { day: shiftDate(first, 1), status: person.statusTomorrow, hour: person.statusTomorrowHours },
     { day: shiftDate(first, 2), status: person.statusDayAfter, hour: person.statusDayAfterHours },
   ]
-  const spans: { start: number, end: number }[] = []
-  for (const item of days) {
-    const start = localMidnight(item.day)
-    const end = localMidnight(shiftDate(item.day, 1))
-    if (start === null || end === null) continue
-    if (item.status === 'home') continue
-    if (item.status === 'miluim') {
-      spans.push({ start, end })
-      continue
-    }
-    if (!Number.isInteger(item.hour) || item.hour < 0 || item.hour > 23) continue
-    const [year, month, date] = item.day.split('-').map(Number)
-    const cut = new Date(year, month - 1, date, item.hour, 0, 0, 0).getTime()
-    if (item.status === 'go' && cut < end) spans.push({ start: cut, end })
-    if (item.status === 'return' && cut > start) spans.push({ start, end: cut })
-  }
-  return spans
+  return days.flatMap(item => {
+    const span = attendanceSpan(item.day, item.status, item.hour)
+    return span ? [span] : []
+  })
 }
 
 function missionSpan(mission: MissionRecord, day: string): { start: number, end: number } | null {
@@ -1143,3 +1131,4 @@ export function Assignments() {
     </div>
   )
 }
+

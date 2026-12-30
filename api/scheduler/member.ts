@@ -1,8 +1,9 @@
+import { attendanceSpan } from '../../shared/attendance.ts';
 import type { DayStatus, Rank } from '../../shared/systemTypes.tsx';
 import { DEFAULT_ASSIGNMENT_WEIGHT, DEFAULT_HORIZON } from './constants.tsx';
 import { restRules, restDeficits, type RestRules, type RestSettings } from './livePlanning.ts';
 import type { PresenceStatus, TimeRange } from './types.ts';
-import { dateToDayKey, dayTimeToMiliseconds, shiftDay } from '../globals.ts';
+import { dateToDayKey, shiftDay } from '../globals.ts';
 
 // Shift span type
 type DayAssignment = TimeRange & RestRules & { requireBreak:boolean; jobId:string; occurrenceKey?:string };
@@ -77,24 +78,11 @@ export class Member {
 
   // Check if the member is present on a given day
   private presenceOn(day: string, status: PresenceStatus, hour: number): TimeRange | null {
-    if (status === 'home'|| hour < 0 || hour > 23) return null;
-
-    const start = dayTimeToMiliseconds(day, '00:00');
-    const end = dayTimeToMiliseconds(shiftDay(day, 1), '00:00');
-
-    if (status === 'miluim') return { start, end };
-
+    // Legacy behavior (no longer used):
     // No cut was carried from the previous report, so the person is present the whole day.
-    if ((status === 'go' || status === 'return') && hour === 0) return { start, end };
-
+    // Current imports distinguish known midnight from a missing transition time.
     // Calculate the the member's cutted time
-    const cut = dayTimeToMiliseconds(day, `${String(hour).padStart(2, '0')}:00`);
-    if (cut >= end || cut <= start) return null;
-
-    return { 
-      start: status === 'go' ? cut : start, 
-      end: status === 'return' ? cut : end 
-    };
+    return attendanceSpan(day, status, hour);
   }
 
   // Check if in the horizon the member is in miluim
@@ -212,3 +200,4 @@ export class Member {
     this.jobHours.set(jobId,Math.max(0,this.hoursOf(jobId)-(range.end-range.start)/3600000));
   }
 }
+

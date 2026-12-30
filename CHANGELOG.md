@@ -32,3 +32,9 @@
 - Stop a named mission series in one transaction: snapshot legacy records, cancel future assignments/occurrences, truncate active planned intervals, and retain all historical data. Stopping does not certify actual attendance.
 
 - Keep unsaved mission forms open on wheel or drag interactions; only explicit close or successful save dismisses them. Other popups close only on a deliberate backdrop click.
+
+## Attendance import and time precision
+
+- Read the two transition-hour columns relative to their respective date columns; preserve clock minutes in text and Excel numeric time cells.
+- Share consistent half-open presence intervals between the server and browser; a departure ends presence and a return begins it, including at midnight. Reject missing transition times instead of guessing.
+- Add regression tests for the report format, minute precision and year rollover. Existing whole-hour values remain compatible; reimport the original attendance file to recover minutes previously discarded.

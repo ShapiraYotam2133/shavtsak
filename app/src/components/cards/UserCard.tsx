@@ -1,3 +1,4 @@
+import { attendanceClock } from '@shared/attendance.ts'
 import { type DirectoryUser, type LaterStatus, type TodayStatus } from '@shared/systemTypes.tsx'
 
 const TODAY_LABEL: Record<TodayStatus, string> = {
@@ -23,7 +24,7 @@ const STATUS_TONE: Record<LaterStatus, string> = {
 
 function laterText(status: LaterStatus, hours: number): string {
   const label = LATER_LABEL[status]
-  if (status === 'go' || status === 'return') return `${label} ${hours}`
+  if (status === 'go' || status === 'return') return `${label} ${attendanceClock(hours) ?? 'שעה חסרה'}`
   return label
 }
 
@@ -73,7 +74,7 @@ export function UserCard({
               {person.rank ?? 'ללא דרגה'}
             </span>
           </div>
-          <span className={todayClass(person.status)}>{person.status === 'go' || person.status === 'return' ? `${TODAY_LABEL[person.status]} ${person.statusHours}` : TODAY_LABEL[person.status]}</span>
+          <span className={todayClass(person.status)}>{person.status === 'go' || person.status === 'return' ? `${TODAY_LABEL[person.status]} ${attendanceClock(person.statusHours) ?? 'שעה חסרה'}` : TODAY_LABEL[person.status]}</span>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {person.qualifications.length > 0 ? person.qualifications.map((item) => (
@@ -90,3 +91,4 @@ export function UserCard({
     </li>
   )
 }
+

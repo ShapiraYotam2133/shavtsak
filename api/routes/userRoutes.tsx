@@ -7,6 +7,7 @@ import mongoose from 'mongoose';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
 import { Users, type UserDocuments, type UserDocument } from '../db/users.ts';
 import { sendError } from '../globals.ts';
+import { attendanceMinutes } from '../../shared/attendance.ts';
 import { type DirectoryUser, type LaterStatus } from '../../shared/systemTypes.tsx';
 
 // Users router
@@ -325,19 +326,22 @@ function readPresence<T extends string>(value: unknown, allowed: Record<string, 
 }
 
 function readHour(value: unknown, who: string, required: boolean): number {
-  if (typeof value === 'number' && value > 0 && value < 1) return readHour(Math.floor(value * 24 + 1e-9), who, required);
   const text = cellText(value);
   if (text === '') {
     // if (required) sendError(res, 400, 'hour_missing', `שעת היציאה/חזרה של ${who} חסרה`);
     if (required) throw new SheetError(`שעת היציאה/חזרה של ${who} חסרה`);
     return 0;
   }
-  const hour = /^\d{1,2}:\d{2}$/.test(text) ? Number(text.slice(0, text.indexOf(':'))) : Number(text);
-  if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
+  const clock = /^(\d{1,2}):([0-5]\d)(?::00)?$/.exec(text);
+  const hour = clock ? Number(clock[1]) + Number(clock[2]) / 60
+    : typeof value === 'number' && value > 0 && value < 1 ? value * 24
+    : /^\d{1,2}(?:\.\d+)?$/.test(text) ? Number(text) : NaN;
+  const minutes = attendanceMinutes(hour);
+  if (minutes === null) {
     // sendError(res, 400, 'hour_invalid', `שעת היציאה/חזרה של ${who} אינה תקינה`);
     throw new SheetError(`שעת היציאה/חזרה של ${who} אינה תקינה`);
   }
-  return hour;
+  return minutes / 60;
 }
 
 type StatusUpdate = {
@@ -374,25 +378,25 @@ function calendarOffset(from: Date, to: Date): number {
 
 function plannedHour(status: string | undefined, hour: number | undefined): number | null {
   if (status !== 'go' && status !== 'return') return null;
-  if (typeof hour !== 'number' || !Number.isInteger(hour) || hour < 0 || hour > 23) return null;
+  if (typeof hour !== 'number' || attendanceMinutes(hour) === null) return null;
   return hour;
 }
 
 // Today's column has no hour. The last report stored the leave or return hour for this calendar day.
-function hourFromLastReport(person: PreviousStatus, today: Date, status: LaterStatus): number {
+function hourFromLastReport(person: PreviousStatus, today: Date, status: LaterStatus): number | null {
   if (status !== 'go' && status !== 'return') return 0;
   const stamp = person.status_timestamp;
-  if (!stamp) return 0;
+  if (!stamp) return null;
   const from = stamp instanceof Date ? stamp : new Date(stamp);
-  if (Number.isNaN(from.getTime())) return 0;
+  if (Number.isNaN(from.getTime())) return null;
   const offset = calendarOffset(from, today);
-  if (offset === 0) return plannedHour(person.status, person.status_hours) ?? 0;
-  if (offset === 1) return plannedHour(person.status_tomorrow, person.status_tomorrow_hours) ?? 0;
-  if (offset === 2) return plannedHour(person.status_day_after_tomorrow, person.status_day_after_tomorrow_hours) ?? 0;
-  return 0;
+  if (offset === 0 && person.status === status) return plannedHour(person.status, person.status_hours);
+  if (offset === 1 && person.status_tomorrow === status) return plannedHour(person.status_tomorrow, person.status_tomorrow_hours);
+  if (offset === 2 && person.status_day_after_tomorrow === status) return plannedHour(person.status_day_after_tomorrow, person.status_day_after_tomorrow_hours);
+  return null;
 }
 
-function readStatusRows(rows: unknown, people: readonly PreviousStatus[], today = new Date(), createMissing = false): StatusUpdate[] {
+export function readStatusRows(rows: unknown, people: readonly PreviousStatus[], today = new Date(), createMissing = false): StatusUpdate[] {
   if (!Array.isArray(rows) || rows.length === 0 || rows.some((row) => !Array.isArray(row))) {
     // sendError(res, 400, 'sheet_invalid', 'הקובץ אינו תקין');
     throw new SheetError('הקובץ אינו תקין');
@@ -401,9 +405,11 @@ function readStatusRows(rows: unknown, people: readonly PreviousStatus[], today 
   const nameCol = sheetColumn(header, 'חייל');
   const todayCol = sheetColumn(header, 'נוכחות היום');
   const tomorrowCol = sheetColumn(header, 'נוכחות למחר');
-  const tomorrowHourCol = sheetColumn(header, 'שעת יציאה/חזרה');
+  const tomorrowHourCol = sheetColumn(header, 'שעת יציאה/חזרה', tomorrowCol + 1);
   const afterCol = sheetColumn(header, 'נוכחות ליום שאחרי');
-  const afterHourCol = sheetColumn(header, 'שעת יציאה/חזרה', tomorrowHourCol + 1);
+  const afterHourCol = sheetColumn(header, 'שעת יציאה/חזרה', afterCol + 1);
+  if (tomorrowHourCol >= afterCol) throw new SheetError('חסרה עמודת שעת יציאה/חזרה למחר');
+  const todayHourCol = header.findIndex((item, column) => column > todayCol && column < tomorrowCol && item.startsWith('שעת יציאה/חזרה'));
   const byName = new Map(people.map((person) => [person.name, person]));
   const updates: StatusUpdate[] = [];
   const seen = new Set<string>();
@@ -423,10 +429,15 @@ function readStatusRows(rows: unknown, people: readonly PreviousStatus[], today 
     if (seen.has(person.name)) // sendError(res, 400, 'user_duplicate', `${name} מופיע יותר מפעם אחת`);
       throw new SheetError(`${name} מופיע יותר מפעם אחת`);
     seen.add(person.name);
+    const todayTransition = status === 'go' || status === 'return';
+    const todayHour = todayTransition && todayHourCol >= 0
+      ? readHour(row[todayHourCol], name, true)
+      : hourFromLastReport(person, today, status);
+    if (todayHour === null) throw new SheetError(`שעת היציאה/חזרה של ${name} היום חסרה`);
     updates.push({
       name: person.name,
-      status: !byName.has(name) && (status==='go'||status==='return') ? 'home' : status,
-      status_hours: hourFromLastReport(person, today, status),
+      status,
+      status_hours: todayHour,
       status_tomorrow: statusTomorrow,
       status_tomorrow_hours: readHour(row[tomorrowHourCol], name, statusTomorrow === 'go' || statusTomorrow === 'return'),
       status_day_after_tomorrow: statusAfter,
@@ -507,3 +518,4 @@ function readImportRows(
 
 
 export default router;
+
