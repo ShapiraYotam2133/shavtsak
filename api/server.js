@@ -72,7 +72,8 @@ if (CONFIG.isProduction) {
       next();
       return;
     }
-    if (req.path.startsWith('/api/')) {
+    // Missing scripts and OCR assets must return 404, not the HTML application shell.
+    if (req.path.startsWith('/api/') || req.path.startsWith('/assets/') || req.path.startsWith('/ocr/')) {
       next();
       return;
     }

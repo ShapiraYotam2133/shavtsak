@@ -8,7 +8,7 @@ import { readFirstSheet } from '@shared/excelFuncs.ts'
 import type { ScheduleImportRow, ScheduleImportResult } from '@shared/scheduleImport.ts'
 import { request } from '../../services/api.ts'
 import { getSchedule } from '../../services/scheduleService.tsx'
-import type { DetectedRow } from './scheduleImage.ts'
+import { readScheduleImage, type DetectedRow } from './scheduleImage.ts'
 import { makeImportGrid, missionInterval, missionMatches, localDateTime, shiftImportDay } from './scheduleImportGrid.ts'
 import { ScheduleImportGrid } from './ScheduleImportGrid.tsx'
 
@@ -150,9 +150,6 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
     try{
       if(file.type.startsWith('image/')){
         setMessage('טוען מנוע זיהוי מקומי…')
-        const {readScheduleImage}=await import('./scheduleImage.ts').catch(()=>{
-          throw new Error('מנוע זיהוי התמונות לא נטען. ייתכן שהאתר עודכן בזמן שהיה פתוח. לאחר סיום העדכון, רעננו את הדף (Ctrl+F5) ונסו שוב. טיוטה שלא נשמרה תאבד ברענון.')
-        })
         setDrafts(await readScheduleImage(file,date,setMessage))
       }else{parseTable(await readFirstSheet(file))}
       setMessage('ההתאמות הייחודיות מולאו אוטומטית. יש לתקן תאים מסומנים ולסקור את הטבלה לפני אישור מרוכז. לא נשמר דבר.')

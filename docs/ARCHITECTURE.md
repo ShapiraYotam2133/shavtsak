@@ -208,7 +208,7 @@ Before template updates, saved assignment dates are materialized and missing tim
 
 The schedule import workflow accepts a structured Excel/TSV table or an image of a
 straight, ruled table. Hebrew/English OCR runs in the browser using locally served
-Tesseract assets; the original image is never posted to the API. OCR is approximate:
+Tesseract assets; the original image is never posted to the API. The importer wrapper is included with the initial app bundle, and OCR workers and language data load only during image import. Missing static and OCR assets return HTTP 404 instead of the SPA HTML shell. OCR is approximate:
 all detected rows require review and explicit person, existing mission, and occurrence
 date selection. Unambiguous full-name or first-name matches populate person fields locally; ambiguous names require review. Ordered lines from a photographed cell map the first name to a paired catalog role named “מפקד” followed by the base task name; subsequent lines map to the base task. This inference applies only to image input and is never a substitute for review. The user's local timezone must match the app calendar timezone.
 The API previews and commits the same validation independently, in a transaction,

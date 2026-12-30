@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Load the image-import wrapper with the initial application bundle to avoid obsolete lazy chunk URLs after deployments. Return genuine 404 responses for missing static and OCR assets rather than the application shell.
+
 - Display a Hebrew recovery message if the browser cannot load the image recognition module after a deployment; do not reload automatically or discard the draft.
 
 - Allow explicit per-row time edits or copying a selected definition’s time range directly in the historical grid; preserve source text and invalidate affected draft approvals.
