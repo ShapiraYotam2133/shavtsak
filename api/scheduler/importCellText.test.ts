@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseCellText,explicitCellClock,cellClockRange} from '../../shared/importCellText.ts';
-import {personCandidates} from '../../shared/importMatching.ts';
+import {personCandidates,normalizeTaskName,orderedTaskName} from '../../shared/importMatching.ts';
 
 test('standalone short clock range in a merged cell is not a person and may cross midnight',()=>{
   const {clock,lines}=parseCellText('10-10\nמפקדת - אדם לדוגמה\nמשתמש נוסף\nנהג קו - חיצוני');
@@ -28,4 +28,14 @@ test('unique surname can match; ambiguous first or last names remain ambiguous',
   const people=[{name:'אדם לדוגמה'},{name:'נועה אחרת'},{name:'אחרת נוסף'}];
   assert.deepEqual(personCandidates(people,'לדוגמה'),[people[0]]);
   assert.equal(personCandidates(people,'אחרת').length,2);
+});
+
+test('Hebrew task abbreviations normalize OCR punctuation without changing personal names',()=>{
+  const variants=['מ.ב','מ"ב','מ״ב','מ . ב','מ“ב','מב','מ.ב.'];
+  for(const value of variants)assert.equal(normalizeTaskName(value),'מב');
+  assert.equal(normalizeTaskName('משימה נוספת'),'משימה נוספת');
+  assert.notEqual(normalizeTaskName('מ ב'),normalizeTaskName('מב'));
+  assert.equal(personCandidates([{name:'מ.ב לדוגמה'}],'מב').length,0);
+  assert.equal(orderedTaskName('מ"ב',0,['מ.ב','מפקד מ.ב']),'מפקד מב');
+  assert.equal(orderedTaskName('מ"ב',1,['מ.ב','מפקד מ.ב']),'מב');
 });

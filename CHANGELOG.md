@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Normalize punctuation variants of Hebrew task abbreviations in historical import matching, without loosening personal-name matching or changing stored names.
+
 - Explain row-level draft approval blockers and allow reversible exclusion of non-importable source lines. Improve browser OCR of titled tables, explicit merged-cell clock ranges, role prefixes and unique surname matching; keep mixed-period annotations for review.
 
 - Autofill unique first-name matches in historical imports, suggest ambiguous matches without guessing, map ordered OCR cell lines to paired catalog roles, and provide cell-level draft approval with a persistent batch validation and save footer.

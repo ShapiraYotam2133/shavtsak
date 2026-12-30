@@ -1,5 +1,13 @@
 export const normalizeImportText = (value:string) => value.normalize('NFKC').replace(/[\u0591-\u05BD\u05BF\u05C1-\u05C2\u05C4-\u05C5\u05C7\u200E\u200F"'״׳]/g,'').replace(/\s+/g,' ').trim();
 
+// OCR may interchange periods, quotation marks and gershayim in Hebrew task abbreviations.
+// Keep this separate from person matching and preserve all ordinary word boundaries.
+export function normalizeTaskName(value:string):string {
+  return normalizeImportText(value.normalize('NFKC')
+    .replace(/(?<=[א-ת])\s*[."״׳'‘’“”]\s*(?=[א-ת])/gu,'')
+    .replace(/(?<=[א-ת])\.(?=\s|$)/gu,''));
+}
+
 export function personCandidates<T extends {name:string}>(people:readonly T[], source:string):T[] {
   const key=normalizeImportText(source);
   if(!key)return [];
@@ -12,8 +20,8 @@ export function personCandidates<T extends {name:string}>(people:readonly T[], s
 /** Position is supplied only by the image reader, never by structured row imports. */
 export function orderedTaskName(source:string,position:number|undefined,names:readonly string[]):string {
   if(position===undefined)return source;
-  const key=normalizeImportText(source);
-  const catalog=[...new Set(names.map(normalizeImportText))];
+  const key=normalizeTaskName(source);
+  const catalog=[...new Set(names.map(normalizeTaskName))];
   const paired=catalog.filter(name=>name&&!name.startsWith('מפקד ')&&catalog.includes('מפקד '+name));
   const exact=paired.filter(name=>name===key);
   if(catalog.includes(key)&&!exact.length)return source;

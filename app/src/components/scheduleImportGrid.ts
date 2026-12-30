@@ -1,12 +1,12 @@
 import type { MissionRecord } from '@shared/systemTypes.tsx'
 import { scheduledDays } from '@shared/systemTypes.tsx'
-import { normalizeImportText } from '@shared/importMatching.ts'
+import { normalizeTaskName } from '@shared/importMatching.ts'
 
 export type GridInput = { task:string; start:string; end:string }
 export type ImportCell = { key:string; task:string; start:string; end:string; indices:number[] }
 export type GridColumn = { label:string; cells:ImportCell[] }
 
-export const normalized = normalizeImportText
+export const normalized = normalizeTaskName
 export const validInterval = (start:string,end:string) =>
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(end) &&
   Number.isFinite(Date.parse(start)) && Number.isFinite(Date.parse(end)) && end>start
@@ -77,5 +77,6 @@ export function makeImportGrid(rows:GridInput[]){
   const times=[...new Set(cells.flatMap(c=>[c.start,c.end]))].sort()
   return {columns,times,invalid,cells}
 }
+
 
 
