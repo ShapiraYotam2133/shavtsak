@@ -15,6 +15,12 @@ export function localDateTime(d:Date):string {
   return d.getFullYear()+'-'+two(d.getMonth()+1)+'-'+two(d.getDate())+'T'+two(d.getHours())+':'+two(d.getMinutes())
 }
 
+export function shiftImportDay(day:string,offset:number):string {
+  const d=new Date(day+'T12:00')
+  d.setDate(d.getDate()+offset)
+  return localDateTime(d).slice(0,10)
+}
+
 export function missionInterval(mission:MissionRecord,day:string):{start:string;end:string}|null {
   if(!scheduledDays(mission,day,day).includes(day))return null
   if(mission.plannedStartAt&&mission.plannedEndAt){
@@ -70,3 +76,4 @@ export function makeImportGrid(rows:GridInput[]){
   const times=[...new Set(cells.flatMap(c=>[c.start,c.end]))].sort()
   return {columns,times,invalid,cells}
 }
+

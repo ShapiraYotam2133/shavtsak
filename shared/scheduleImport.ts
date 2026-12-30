@@ -4,6 +4,7 @@ export type ScheduleImportRow = {
   memberId: string
   startAt: string
   endAt: string
+  inProgress?: boolean
 }
 export type ImportRowResult = {
   index: number
@@ -11,3 +12,4 @@ export type ImportRowResult = {
   message: string
 }
 export type ScheduleImportResult = { rows: ImportRowResult[]; saved: boolean }
+

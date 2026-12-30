@@ -212,7 +212,7 @@ Tesseract assets; the original image is never posted to the API. OCR is approxim
 all detected rows require review and explicit person, existing mission, and occurrence
 date selection. The user's local timezone must match the app calendar timezone.
 The API previews and commits the same validation independently, in a transaction,
-rejecting overlaps, out-of-range dates, over-capacity rows, and any non-completed work.
+rejecting overlaps, out-of-range dates, over-capacity rows, and work not yet started. An explicitly confirmed in-progress import records the actual start, locks the planned range, and does not record an actual end.
 Exact historic records are idempotent. Confirmed timestamps contribute to fairness;
 current ranks and availability are not assumed to describe past work.
 
@@ -232,7 +232,7 @@ cloud service. No actual roster or schedule files are part of this change.
 
 Limitations: PDF and arbitrary spreadsheet layouts are not supported yet. Structured
 Excel/TSV columns are משימה, שם, התחלה, סיום, with text timestamps YYYY-MM-DD HH:mm.
-Historical imports require existing mission definitions. OCR accuracy depends on
+Historical imports require existing mission definitions. Explicit historical reuse allows a recurring template to be materialized on a date before its configured start, respecting its weekday and clock range, without changing the template. Existing occurrence snapshots take precedence, including cancelled occurrences. OCR accuracy depends on
 image quality and table borders. Future assignments use the existing live editor.
 
 ### Historical import grid and recurring shift setup
@@ -243,7 +243,7 @@ durations across rows. Same-category overlapping intervals occupy separate colum
 Selecting a cell exposes names and mission mappings; detailed edits stay available
 in list view. Empty placeholders are not sent to the import API. Automatic mission
 matching requires a unique name/time match, respecting the occurrence date at midnight.
-Existing mission definitions can also populate a blank grid for a selected date.
+Existing mission definitions can also populate a blank grid for a selected 05:00-to-05:00 planning day, including full intersecting shifts that have started. Exact repeats are deduplicated and in-progress records can later be confirmed as completed. Preview shows distinct new, confirmed, duplicate and error counts.
 
 A mission creator may request a full-day series of equal-duration shifts through
 `POST /api/missions/series`. The server expands the chosen shift, validates its catalog
@@ -274,4 +274,5 @@ occurrences are marked cancelled, and active planned spans are shortened at the
 stop timestamp. A stop does not infer actual attendance. Cancelled occurrences
 remain materialized keys but cannot generate new work. Stopped definitions are
 hidden by default on the mission screen and cannot be reopened by editing.
+
 

@@ -991,7 +991,7 @@ export function Assignments() {
         })}
       </aside>
 
-      {editor === 'import' && <ScheduleImportEditor people={people} missions={jobs} day={selectedDay} onClose={closeEditor} onSaved={s=>{applySchedule(s);setNotice({text:'שיבוצים יובאו בהצלחה',tone:'ok'})}}/>}
+      {editor === 'import' && <ScheduleImportEditor people={people} missions={templates} occurrences={occurrences} day={selectedDay} onClose={closeEditor} onSaved={s=>{applySchedule(s);setNotice({text:'שיבוצים יובאו בהצלחה',tone:'ok'})}}/>}
       {editor === 'liveSelect' && (
         <PopupComponent title="בחירת משימה" onClose={closeEditor}>
           <div className="flex flex-col gap-2">{dayMissions.map(mission=>(
@@ -1208,6 +1208,7 @@ export function Assignments() {
     </div>
   )
 }
+
 
 
 

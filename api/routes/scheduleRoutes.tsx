@@ -394,7 +394,7 @@ router.post('/import', async (req: Request,res:Response)=>{
   try {
     const apply=req.body?.apply===true;
     if(apply&&req.body?.confirmed!==true)return sendError(res,400,'confirmation_required','יש לאשר שהעבודה בוצעה בפועל');
-    res.json(await importCompletedAssignments(req.body?.rows,apply));
+    res.json(await importCompletedAssignments(req.body?.rows,apply,req.body?.allowEarlier===true));
   }catch(error){sendAssignmentError(res,error,'ייבוא השיבוצים נכשל; לא נשמר שינוי');}
 });
 
@@ -510,3 +510,4 @@ router.get('/eligibility', async (req: Request, res: Response) => {
 });
 
 export default router;
+

@@ -5,6 +5,7 @@ import { Missions } from '../db/missions.ts';
 import { Users } from '../db/users.ts';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
 import { rankLevels, dateToDayKey } from '../globals.ts';
+import { confirmationAction, historicalDateAllowed, workState } from '../../shared/historyImportRules.ts';
 import { RANKS, scheduledDays } from '../../shared/systemTypes.tsx';
 import { AssignmentEditError } from './assigmentManager.ts';
 import { createOccurrence, occurrenceKey, resolveStoredJob, storedJobForOccurrence, type MissionOccurrence } from './missionOccurrence.ts';
@@ -195,26 +196,31 @@ export async function liveEdit(input:LiveInput){
 }
 
 // Import only explicitly confirmed, completed work; no changes to other assignments.
-export async function importCompletedAssignments(input: unknown, apply: boolean) {
+// An explicitly marked in-progress row records only the actual start and preserves the planned end.
+export async function importCompletedAssignments(input: unknown, apply: boolean, allowEarlier = false) {
   if(!Array.isArray(input)||input.length<1||input.length>400)throw error('invalid','יש לבחור 1–400 שיבוצים');
   const session=await mongoose.startSession();
   try {
     return await session.withTransaction(async()=>{
-      const ctx=await load(session),now=Date.now();
+      const ctx=await load(session),now=Date.now(),today=dateToDayKey(new Date(now));
       const results: import('../../shared/scheduleImport.ts').ImportRowResult[]=[];
       const pending: MissionOccurrence[]=[],creates:Row[]=[],confirms:Row[]=[];
       for(const [index,item] of input.entries()){
         try{
           if(!item||typeof item!=='object'||typeof item.memberId!=='string'||typeof item.missionId!=='string'||typeof item.day!=='string')throw error('invalid','יש להשלים משתמש, משימה ויום');
           const start=instant(item.startAt),end=instant(item.endAt);
-          if(start>=end||end>now)throw error('bad_time','יש להזין טווח שהסתיים בפועל');
+          const state=workState(start,end,now);
+          if(!state)throw error('bad_time','יש להזין עבודה שכבר התחילה ושעות תקינות');
+          if(state==='in_progress'&&item.inProgress!==true)throw error('bad_time','יש לאשר במפורש שיבוץ שעדיין מתבצע');
+          if(state==='completed'&&item.inProgress===true)throw error('bad_time','שעת הסיום כבר עברה; יש לבדוק מחדש');
+          const completed=state==='completed';
           if(!ctx.users.some(u=>u.name===item.memberId))throw error('user_missing','המשתמש אינו קיים');
           const key=occurrenceKey(item.missionId,item.day);
           let o=ctx.occurrences.find(o=>o._id===key);
           if(o?.cancelled)throw error('mission_stopped','מופע המשימה בוטל');
           if(!o){
             const job=ctx.jobs.find(j=>String(j._id)===item.missionId);
-            if(!job||!scheduledDays(job,item.day,item.day).includes(item.day))throw error('mission_day','לא קיימת משימה בתאריך זה');
+            if(!job||!historicalDateAllowed(job,item.day,today,allowEarlier))throw error('mission_day','לא קיימת משימה בתאריך זה; ניתן לאשר שימוש בתבנית ממועד מוקדם יותר');
             o=createOccurrence(job,item.day);
           }
           const span={start,end},planned=occurrenceSpan(o);
@@ -226,26 +232,28 @@ export async function importCompletedAssignments(input: unknown, apply: boolean)
             return range?.start===start&&range.end===end;
           });
           if(exact){
-            if(exact.actualStartAt&&exact.actualEndAt){
-              if(new Date(exact.actualStartAt).getTime()!==start||new Date(exact.actualEndAt).getTime()!==end)throw error('history_protected','קיים תיעוד בפועל בשעות שונות');
-              results.push({index,action:'duplicate',message:'כבר מתועד'});continue;
-            }
-            exact.timeline=rowTimeline(exact,ctx);exact.actualStartAt=new Date(start);exact.actualEndAt=new Date(end);exact.done=true;exact.locked=true;
-            confirms.push(exact);results.push({index,action:'confirm',message:'אימות שיבוץ קיים'});continue;
+            const confirmation=confirmationAction(exact,start,end,state);
+            if(confirmation==='conflict')throw error('history_protected','קיים תיעוד בפועל בשעות שונות');
+            if(!ctx.occurrences.some(x=>x._id===key)){ctx.occurrences.push(o);pending.push(o);}
+            if(confirmation==='duplicate'){results.push({index,action:'duplicate',message:'כבר מתועד'});continue;}
+            exact.timeline=rowTimeline(exact,ctx);exact.actualStartAt=new Date(start);
+            if(completed)exact.actualEndAt=new Date(end);
+            exact.done=completed;exact.locked=true;
+            confirms.push(exact);results.push({index,action:'confirm',message:completed?'אימות שיבוץ שהסתיים':'אימות התחלת עבודה בלבד'});continue;
           }
           if(existingRows.some(r=>overlap(timelineRange(rowTimeline(r,ctx))!,span)))throw error('overlap','חפיפה עם שיבוץ קיים');
           checkCapacity(ctx,o,span);
           const timeline=segmentTimeline(baseTimeline(o),start,end);
-          const row:Row={_id:new mongoose.Types.ObjectId(),memberId:item.memberId,jobId:o.missionId,day:o.day,timeline,segmentKey:timeline.startAt.toISOString(),timestamp:new Date(),done:true,locked:true,actualStartAt:new Date(start),actualEndAt:new Date(end)};
+          const row:Row={_id:new mongoose.Types.ObjectId(),memberId:item.memberId,jobId:o.missionId,day:o.day,timeline,segmentKey:timeline.startAt.toISOString(),timestamp:new Date(),done:completed,locked:true,actualStartAt:new Date(start),...(completed?{actualEndAt:new Date(end)}:{})};
           if(!ctx.occurrences.some(x=>x._id===key)){ctx.occurrences.push(o);pending.push(o);}
           creates.push(row);ctx.rows.push(row);
-          results.push({index,action:'create',message:'שיבוץ עבר חדש'});
+          results.push({index,action:'create',message:completed?'שיבוץ עבר חדש':'שיבוץ בעיצומו — סיום מתוכנן בלבד'});
         }catch(e){results.push({index,action:'error',message:e instanceof AssignmentEditError?e.message:'נתונים לא תקינים'});}
       }
       if(!apply||results.some(r=>r.action==='error'))return {rows:results,saved:false};
       if(pending.length)await MissionOccurrences.insertMany(pending,{session});
       if(creates.length)await Assignments.insertMany(creates,{session});
-      for(const row of confirms)await Assignments.updateOne({_id:row._id},{$set:{timeline:row.timeline,done:true,locked:true,actualStartAt:row.actualStartAt,actualEndAt:row.actualEndAt}},{session});
+      for(const row of confirms)await Assignments.updateOne({_id:row._id},{$set:{timeline:row.timeline,done:row.done,locked:true,actualStartAt:row.actualStartAt,...(row.actualEndAt?{actualEndAt:row.actualEndAt}:{})}},{session});
       return {rows:results,saved:true};
     });
   } finally {await session.endSession();}
@@ -306,4 +314,5 @@ export async function stopMissionSeries(missionId:string):Promise<number>{
     });
   }finally{await session.endSession();}
 }
+
 
