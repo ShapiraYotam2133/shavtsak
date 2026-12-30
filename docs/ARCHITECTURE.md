@@ -4,6 +4,10 @@ Shavtsak (שבצ״ק) is a Hebrew, right-to-left scheduler for one unit. It runs
 
 This document is the target shape. The running app still follows the previous model until that code changes.
 
+## Planning day
+
+The schedule view and run select a single local calendar day from 05:00 to 05:00 the next morning. New openings start within that interval; a shift crossing its end retains its actual end time and requires attendance for the entire assigned span. Existing assignments remain intact. Attendance from neighboring dates is still used, and work beyond the visible interval is not otherwise generated.
+
 ## Stack
 
 | Layer | Choice | Role |
@@ -270,3 +274,4 @@ occurrences are marked cancelled, and active planned spans are shortened at the
 stop timestamp. A stop does not infer actual attendance. Cancelled occurrences
 remain materialized keys but cannot generate new work. Stopped definitions are
 hidden by default on the mission screen and cannot be reopened by editing.
+

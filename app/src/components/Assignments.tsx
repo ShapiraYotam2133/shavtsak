@@ -5,6 +5,7 @@ import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { listJobs } from '../../services/jobService.tsx'
 import { changeAssignment, createAssignment, deleteAssignment, deleteSchedule, getSchedule, listBlockedAssignments, retimeAssignment, runSchedule, getAvailableMembers, type AvailableMember } from '../../services/scheduleService.tsx'
 import { listUsers } from '../../services/userService.tsx'
+import { PLANNING_START_HOUR } from '@shared/planningWindow.ts'
 import { attendanceSpan } from '@shared/attendance.ts'
 import { exportAssignmentsExcel } from '@shared/excelFuncs.ts'
 import { scheduledDays, WEEKDAY_LABELS, type DirectoryUser, type MissionRecord, type MissionOccurrenceRecord, type ScheduleData, type ScheduleRunReport, type RestCategorySummary, type Weekday, type ScheduleSlot } from '@shared/systemTypes.tsx'
@@ -16,7 +17,8 @@ import { LiveAssignmentEditor } from './LiveAssignmentEditor.tsx'
 import { ScheduleImportEditor } from './ScheduleImportEditor.tsx'
 import { SearchBar } from './SearchBar.tsx'
 
-const WINDOW_DAYS = 2
+const WINDOW_DAYS = 1
+const START_MINUTES = PLANNING_START_HOUR * 60
 const DAY_MINUTES = 24 * 60
 const WINDOW_MINUTES = WINDOW_DAYS * DAY_MINUTES
 const LANE_HEIGHT = 56
@@ -83,7 +85,7 @@ function dayLabel(day: string, today: string): string {
 }
 
 function barKeyFor(mission: MissionRecord, day: string): string {
-  if(mission.plannedStartAt) return `${mission.id}-${mission.startDate}`
+  if(mission.plannedStartAt || mission.startDate === mission.endDate) return `${mission.id}-${mission.startDate}`
   if (scheduledDays(mission).includes(day)) return `${mission.id}-${day}`
   return `${mission.id}-${shiftDate(day, -1)}`
 }
@@ -116,18 +118,18 @@ function missionBars(missions: MissionRecord[], windowStart: string): MissionBar
       const offset = dayDistance(day, windowStart)
       if(mission.plannedStartAt&&mission.plannedEndAt){
         const a=new Date(mission.plannedStartAt),b=new Date(mission.plannedEndAt)
-        const start=Math.max(0,dayDistance(dateKey(a),windowStart)*DAY_MINUTES+a.getHours()*60+a.getMinutes())
-        const end=Math.min(WINDOW_MINUTES,dayDistance(dateKey(b),windowStart)*DAY_MINUTES+b.getHours()*60+b.getMinutes())
+        const start=Math.max(0,dayDistance(dateKey(a),windowStart)*DAY_MINUTES+a.getHours()*60+a.getMinutes()-START_MINUTES)
+        const end=Math.min(WINDOW_MINUTES,dayDistance(dateKey(b),windowStart)*DAY_MINUTES+b.getHours()*60+b.getMinutes()-START_MINUTES)
         if(end>start)raw.push({key:barKeyFor(mission,day),mission,day,start,end})
         continue
       }
-      if (offset < -1 || offset >= WINDOW_DAYS) continue
+      if (offset < -1 || offset > WINDOW_DAYS) continue
       for (const hours of barHours(mission)) {
         const startClock = clockMinutes(hours.startHour)
         const endClock = clockMinutes(hours.endHour)
         if (offset === -1 && endClock > startClock) continue
-        let start = offset * DAY_MINUTES + startClock
-        let end = offset * DAY_MINUTES + endClock
+        let start = offset * DAY_MINUTES + startClock - START_MINUTES
+        let end = offset * DAY_MINUTES + endClock - START_MINUTES
         if (end <= start) end += DAY_MINUTES
         start = Math.max(0, start)
         end = Math.min(WINDOW_MINUTES, end)
@@ -151,26 +153,7 @@ function missionBars(missions: MissionRecord[], windowStart: string): MissionBar
 }
 
 function missionsOnDay(day: string, missions: MissionRecord[]): MissionRecord[] {
-  const previous = shiftDate(day, -1)
-  return missions
-    .filter((mission) => {
-      if(mission.plannedStartAt&&mission.plannedEndAt){
-        const start=new Date(day+'T00:00:00'),end=new Date(start);end.setDate(end.getDate()+1)
-        return new Date(mission.plannedStartAt)<end&&new Date(mission.plannedEndAt)>start
-      }
-      const days = scheduledDays(mission)
-      if (days.includes(day)) return true
-      const start = clockMinutes(mission.startHour)
-      const end = clockMinutes(mission.endHour)
-      return end <= start && days.includes(previous)
-    })
-    .sort((left, right) => {
-      const leftDays = scheduledDays(left)
-      const rightDays = scheduledDays(right)
-      const leftStart = leftDays.includes(day) ? clockMinutes(left.startHour) : 0
-      const rightStart = rightDays.includes(day) ? clockMinutes(right.startHour) : 0
-      return leftStart - rightStart || left.name.localeCompare(right.name, 'he')
-    })
+  return missionBars(missions, day).map(bar => bar.mission)
 }
 
 function missionByBarKey(missions: MissionRecord[], key: string | null): { mission: MissionRecord, day: string } | null {
@@ -197,7 +180,7 @@ function slotKey(slot: ScheduleSlot): string {
 }
 
 function missionSlots(mission: MissionRecord, day: string, slots: ScheduleSlot[]): ScheduleSlot[] {
-  const startDay = mission.plannedStartAt ? mission.startDate : scheduledDays(mission).includes(day) ? day : shiftDate(day, -1)
+  const startDay = (mission.plannedStartAt || mission.startDate === mission.endDate) ? mission.startDate : scheduledDays(mission).includes(day) ? day : shiftDate(day, -1)
   return slots.filter((slot) => slot.day === startDay && (slot.jobId === mission.id || (!slot.jobId && slot.jobName === mission.name)))
 }
 
@@ -211,7 +194,7 @@ function missionTone(filled: boolean, selected: boolean): string {
 }
 
 function missionStartDay(mission: MissionRecord, day: string): string {
-  return mission.plannedStartAt ? mission.startDate : scheduledDays(mission).includes(day) ? day : shiftDate(day, -1)
+  return (mission.plannedStartAt || mission.startDate === mission.endDate) ? mission.startDate : scheduledDays(mission).includes(day) ? day : shiftDate(day, -1)
 }
 
 function choiceClass(selected: boolean): string {
@@ -379,8 +362,7 @@ export function Assignments() {
   const [templates, setJobs] = useState<MissionRecord[]>([])
   const [occurrences,setOccurrences]=useState<MissionOccurrenceRecord[]>([])
   const [now, setNow] = useState(() => new Date())
-  const [windowOffset, setWindowOffset] = useState(0)
-  const [selectedDay, setSelectedDay] = useState(() => dateKey(startOfToday()))
+  const [windowOffset, setWindowOffset] = useState(1)
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null)
   const [editor, setEditor] = useState<'insert' | 'change' | 'delete' | 'available' | 'live' | 'liveSelect' | 'import' | null>(null)
@@ -401,7 +383,8 @@ export function Assignments() {
   const today = startOfToday()
   const todayKey = dateKey(today)
   const windowStart = shiftDate(todayKey, windowOffset)
-  const windowDays = [0, 1].map((offset) => shiftDate(windowStart, offset))
+  const selectedDay = windowStart
+  const windowDays = [windowStart]
   const jobs=useMemo(()=>{
     const keys=new Set(occurrences.map(o=>o.missionId+'|'+o.day));
     const untouched=templates.flatMap(m=>scheduledDays(m,undefined,shiftDate(windowStart,1)>shiftDate(todayKey,7)?shiftDate(windowStart,1):shiftDate(todayKey,7)).filter(day=>!keys.has(m.id+'|'+day)).map(day=>({...m,startDate:day,endDate:day,weekdays:[new Date(day+'T12:00:00').getDay() as Weekday]})));
@@ -409,7 +392,7 @@ export function Assignments() {
   },[templates,occurrences,windowStart,todayKey])
   const bars = missionBars(jobs, windowStart)
   const laneCount = bars.reduce((count, bar) => Math.max(count, bar.lane + 1), 0)
-  const nowMinutes = dayDistance(dateKey(now), windowStart) * DAY_MINUTES + now.getHours() * 60 + now.getMinutes()
+  const nowMinutes = dayDistance(dateKey(now), windowStart) * DAY_MINUTES + now.getHours() * 60 + now.getMinutes() - START_MINUTES
   const nowInWindow = nowMinutes >= 0 && nowMinutes <= WINDOW_MINUTES
 
   useEffect(() => {
@@ -450,7 +433,7 @@ export function Assignments() {
     ?? (missionAssignments.length === 1 ? missionAssignments[0] : null)
   const dayMissions = missionsOnDay(selectedDay, jobs)
   const roster = [...people].sort((left, right) => left.name.localeCompare(right.name, 'he'))
-  const pickedMission = dayMissions.find((item) => item.id === pickedJob) ?? null
+  const pickedMission = dayMissions.find((item) => barKeyFor(item, selectedDay) === pickedJob) ?? null
   const insertAssigned = pickedMission ? assignedNames(missionSlots(pickedMission, selectedDay, slots ?? [])).length : 0
   const insertLimit = pickedMission ? Math.max(0, pickedMission.maxMembers - insertAssigned) : 0
   const changeLimit = selectedMission ? Math.max(0, selectedMission.mission.maxMembers) : 0
@@ -465,7 +448,7 @@ export function Assignments() {
     let active = true
     const load = async () => {
       if (editor === 'insert') {
-        const mission = missionsOnDay(selectedDay, jobs).find((item) => item.id === pickedJob)
+        const mission = missionsOnDay(selectedDay, jobs).find((item) => barKeyFor(item, selectedDay) === pickedJob)
         if (!mission) {
           setBlockedNames([])
           return
@@ -496,24 +479,17 @@ export function Assignments() {
       active = false
     }
   }, [editor, pickedJob, selectedDay, jobs, people, slots, selectedMission?.mission.id, selectedMission?.day])
-  const openDay = (key: string) => {
-    setSelectedDay(key)
+  const openDay = () => {
     setExpandedKey(null)
   }
   const openMission = (mission: MissionRecord, day: string) => {
     const key = barKeyFor(mission, day)
-    setSelectedDay(day)
     setExpandedKey((current) => current === key ? null : key)
   }
   const shiftWindow = (amount: number) => {
     const next = windowOffset + amount
-    const start = shiftDate(todayKey, next)
-    const visible = [start, shiftDate(start, 1)]
     setWindowOffset(next)
-    if (!visible.includes(selectedDay)) {
-      setSelectedDay(start)
-      setExpandedKey(null)
-    }
+    openDay()
   }
   const chooseSlot = (key: string) => {
     const next = selectedSlot === key ? null : key
@@ -553,7 +529,7 @@ export function Assignments() {
   }
 
   const saveInsert = async () => {
-    const mission = dayMissions.find((item) => item.id === pickedJob)
+    const mission = dayMissions.find((item) => barKeyFor(item, selectedDay) === pickedJob)
     if (pending || !mission || pickedUsers.length < 1) return
     const assigned = assignedNames(missionSlots(mission, selectedDay, slots ?? [])).length
     if (assigned + pickedUsers.length > mission.maxMembers) return
@@ -643,7 +619,7 @@ export function Assignments() {
     setPending(true)
     setNotice(null)
     try {
-      const result = await runSchedule(preview)
+      const result = await runSchedule(preview, windowStart)
       setReportPreview(preview)
       setRunReport(result.report ?? null)
       if (preview) {
@@ -658,7 +634,7 @@ export function Assignments() {
           if (distance > current + WINDOW_DAYS - 1) return distance - (WINDOW_DAYS - 1)
           return current
         })
-        openDay(result.day)
+        openDay()
       }
       setNotice({
         text: result.assignmentCount > 0
@@ -737,7 +713,7 @@ export function Assignments() {
       pressed: editor === 'insert',
       onClick: () => {
         setDeleteStep(0)
-        setPickedJob(selectedMission?.mission.id ?? '')
+        setPickedJob(selectedMission ? barKeyFor(selectedMission.mission, selectedMission.day) : '')
         setPickedUsers([])
         setNotice(null)
         setLiveAction('add');setEditor(selectedMission?'live':'liveSelect')
@@ -860,17 +836,17 @@ export function Assignments() {
           >
             <FontAwesomeIcon icon={faChevronLeft} />
           </button>
-          <div className="grid min-w-0 flex-1 grid-cols-2">
+          <div className="grid min-w-0 flex-1 grid-cols-1">
             {windowDays.map((day) => (
               <button
                 key={day}
                 type="button"
                 aria-pressed={selectedDay === day}
-                onClick={() => openDay(day)}
+                onClick={openDay}
                 className={`flex flex-col items-center gap-0.5 border-b-2 py-1 ${selectedDay === day ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-stone-400'}`}
               >
                 <span className="text-xs font-semibold">{dayLabel(day, todayKey)}</span>
-                <span className="text-[10px]">{shortDate(day)}</span>
+                <span className="text-[10px]">{shortDate(day)} 05:00 – {shortDate(shiftDate(day, 1))} 05:00</span>
               </button>
             ))}
           </div>
@@ -888,7 +864,7 @@ export function Assignments() {
           <div className="relative min-h-full" style={{ height: Math.max(laneCount * LANE_HEIGHT + 8, 120) }}>
             {Array.from({ length: WINDOW_DAYS * 24 - 1 }, (_, index) => {
               const hour = index + 1
-              const dayChange = hour % 24 === 0
+              const dayChange = (hour + PLANNING_START_HOUR) % 24 === 0
               return (
                 <span
                   key={hour}
@@ -898,14 +874,14 @@ export function Assignments() {
                 />
               )
             })}
-            {Array.from({ length: WINDOW_DAYS }, (_, dayIndex) => [0, 6, 12, 18].map((hour) => (
+            {Array.from({ length: WINDOW_DAYS }, (_, dayIndex) => [0, 7, 13, 19].map((hour) => (
               <span
                 key={`${dayIndex}-${hour}`}
                 aria-hidden
                 className="pointer-events-none absolute top-0 z-20 text-[9px] leading-none text-stone-300"
                 style={{ left: `calc(${((dayIndex * 24 + hour) / (WINDOW_DAYS * 24)) * 100}% + 2px)` }}
               >
-                {String(hour).padStart(2, '0')}
+                {String((hour + PLANNING_START_HOUR) % 24).padStart(2, '0')}
               </span>
             )))}
             {bars.map((bar) => {
@@ -1062,14 +1038,14 @@ export function Assignments() {
                 <p className="m-0 text-sm text-emerald-800">אין משימות ביום זה</p>
               ) : dayMissions.map((job) => (
                 <button
-                  key={job.id}
+                  key={barKeyFor(job, selectedDay)}
                   type="button"
-                  aria-pressed={pickedJob === job.id}
+                  aria-pressed={pickedJob === barKeyFor(job, selectedDay)}
                   onClick={() => {
-                    setPickedJob(job.id)
+                    setPickedJob(barKeyFor(job, selectedDay))
                     setPickedUsers([])
                   }}
-                  className={choiceClass(pickedJob === job.id)}
+                  className={choiceClass(pickedJob === barKeyFor(job, selectedDay))}
                 >
                   {job.name}
                   <span className="mt-1 block text-xs" dir="ltr">{job.startHour}–{job.endHour}</span>
@@ -1149,6 +1125,7 @@ export function Assignments() {
         <PopupComponent title="תוצאות השיבוץ" onClose={() => setRunReport(null)}>
           <div dir="rtl" className="flex flex-col gap-3 text-sm text-emerald-950">
             <h2 className="text-lg font-semibold">{reportPreview ? 'בדיקת שיבוץ – ללא שמירה' : 'תוצאות השיבוץ'}</h2>
+            {runReport.planningDay && <p>{hebrewDate(runReport.planningDay)} · 05:00 – 05:00 למחרת</p>}
             <p>{reportPreview ? 'ניתן לאייש' : 'אוישו'} {runReport.filled} מתוך {runReport.required} המקומות הפתוחים.</p>
             {runReport.unfilled.length > 0 && <p className="text-amber-800">{runReport.exhaustive ? 'לא נמצא פתרון מלא בחיפוש שמוצה.' : 'לא נמצא פתרון מלא במסגרת החיפוש. אין זו הוכחה שאין פתרון.'}</p>}
             {runReport.dependenciesPreserved && <p className="text-xs">שיבוצים תלויי־משימות נשמרו ולא הוזזו בחיפוש.</p>}
@@ -1231,5 +1208,6 @@ export function Assignments() {
     </div>
   )
 }
+
 
 

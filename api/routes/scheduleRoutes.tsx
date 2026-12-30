@@ -16,7 +16,8 @@ import { timelineRange, clockRange } from '../scheduler/assignmentTimeline.ts';
 import type { SchedulerAssignment, SchedulerJob, SchedulerUser } from '../scheduler/types.ts';
 import { RANKS, scheduledDays, type ScheduleData, type ScheduleSlot } from '../../shared/systemTypes.tsx';
 import { Users, type UserDocument } from '../db/users.ts';
-import { dayKeyToDate, dateToDayKey } from '../globals.ts';
+import { dayKeyToDate, dateToDayKey, shiftDay } from '../globals.ts';
+import { planningDayWindow } from '../../shared/planningWindow.ts';
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -101,12 +102,12 @@ const toSchedulerUser = (user: UserDocument): SchedulerUser => {
 }
 
 // Convert a mission to a scheduler job
-const toSchedulerJob = (mission: MissionLean): SchedulerJob => {
+const toSchedulerJob = (mission: MissionLean, through?: string): SchedulerJob => {
   return {
     id: String(mission._id),
     name: mission.name,
     fairnessJobId: mission.jobId,
-    days: mission.stoppedAt ? [] : scheduledDays(mission),
+    days: mission.stoppedAt ? [] : scheduledDays(mission, undefined, through),
     minMembers: memberCounts(mission)?.minMembers ?? 1,
     startHour: mission.startHour,
     endHour: mission.endHour,
@@ -188,6 +189,9 @@ router.get('/', async (_req: Request, res: Response) => {
 
 // Create a schedule
 router.post('/', async (req: Request, res: Response) => {
+  const day = typeof req.query.day === 'string' ? req.query.day : shiftDay(dateToDayKey(new Date()), 1);
+  const planningWindow = planningDayWindow(day);
+  if (!planningWindow) return sendError(res, 400, 'invalid_day', 'תאריך שיבוץ לא תקין');
   // Get the users, missions, ranks and assignments
   const [users, missions, ranks, assignments, occurrences] = await Promise.all([
     Users.find().lean(),
@@ -199,26 +203,28 @@ router.post('/', async (req: Request, res: Response) => {
 
   try {
     // Create the jobs
-    const jobs = effectiveSchedulerJobs(missions.map((mission) => toSchedulerJob(mission)), occurrences);
+    const jobs = effectiveSchedulerJobs(missions.map((mission) => toSchedulerJob(mission, shiftDay(day,1))), occurrences);
     const doneAssignments = getDoneAssignments(assignments);
 
     // Use the scheduler to create the schedule
-    const {assignments:created, report} = Scheduler.plan({
+    const {assignments:created, report:metrics} = Scheduler.plan({
       users: users.map((user) => toSchedulerUser(user)),
       jobs,
       ranks: ranks.map((rank) => ({ name: rank.name, rankId: rank.rank_id })),
       doneAssignments,
+      planningWindow,
     });
+    const report = {...metrics, planningDay:day};
 
     if(report.restByCategory.length){
       const categories=await Jobs.find().select({name:1}).lean();
       const labels=new Map(categories.map(category=>[String(category._id),category.name]));
       for(const metric of report.restByCategory)metric.label=labels.get(metric.categoryId)??metric.label;
     }
-    if (req.query.preview === '1') return res.json({assignmentCount:created.length, day:null, report});
+    if (req.query.preview === '1') return res.json({assignmentCount:created.length, day, report});
 
     // If no assignments were created, return an error
-    if (created.length === 0) return res.json({ assignmentCount: 0, day: null, report });
+    if (created.length === 0) return res.json({ assignmentCount: 0, day, report });
 
     // Create the assignments
     const templates = new Map(missions.map(mission => [String(mission._id), mission]));
@@ -256,7 +262,7 @@ router.post('/', async (req: Request, res: Response) => {
     }));
 
     // Get the first day of the schedule
-    const day = created.map((assignment) => assignment.day).sort()[0] ?? null;
+    // Return the requested planning day, even when an occurrence spans midnight.
 
     res.status(201).json({ assignmentCount: created.length, day, report });
   } catch (error) {

@@ -10,6 +10,7 @@ export type SchedulerInput = {
     ranks: SchedulerRank[]
     doneAssignments: SchedulerAssignment[]
     now?: number
+    planningWindow?: TimeRange
   };
   
 export type TimeRange = {
@@ -147,3 +148,4 @@ export type EditContext = {
   assignments: StoredAssignment[]
   rankIds: Map<string, number>
 };
+

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run and display a selected 05:00-to-05:00 planning day, defaulting to tomorrow, while preserving full overnight assignment ranges and checking attendance through their actual end.
+
 - Add name search to the manual assignment member picker, preserving selections and eligibility restrictions while filtering.
 
 - Store planned assignment times and mission/category snapshots on newly created assignments; use snapshots for scheduling reads, fairness and occupied time. Legacy rows remain readable. Fix the empty scheduler response and overnight end-time calculation.
@@ -53,3 +55,4 @@
 - Highlight full-length assignments whose configured minimum rest matches the assignment duration on both sides; keep other assignments and the horizon-based planning estimate under expandable details.
 - Include known-gap minimum, average and minimum-rest compliance counts per side. Do not treat unknown gaps as measurements or mix different rest requirements in one group.
 - Leave scheduling, eligibility and the optimization objective unchanged.
+

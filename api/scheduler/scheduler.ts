@@ -1,3 +1,4 @@
+import { openingWindow } from '../../shared/planningWindow.ts';
 import { RANKS } from '../../shared/systemTypes.tsx';
 import { dayTimeToMiliseconds, rankLevels, shiftDay } from '../globals.ts';
 import { meanRestRatio, relativeRestPenalty, restRatio, summarizeRest } from './restQuality.ts';
@@ -10,7 +11,7 @@ import { makeAssignmentTimeline, timelineRange, clockRange } from './assignmentT
 import { localClock, missingSpans, segmentTimeline } from './livePlanning.ts';
 import { schedulerJobForDay } from './missionOccurrence.ts';
 import type {
-  ScheduledAssignment, SchedulerAssignment, SchedulerInput, SchedulerJob,
+  ScheduledAssignment, SchedulerAssignment, SchedulerInput, SchedulerJob, TimeRange,
 } from './types.ts';
 
 type Placement = {
@@ -46,7 +47,7 @@ export class Scheduler {
 
     const eligibility = new Eligibility(rankIds);  // Eligibility object
     const horizon = Scheduler.horizonOf(members);  // Set of days
-    const openings = Scheduler.openSlots(input.jobs, horizon, input.doneAssignments, input.now ?? Date.now());  // Array of openings
+    const openings = Scheduler.openSlots(input.jobs, horizon, input.doneAssignments, input.now ?? Date.now(), input.planningWindow);  // Array of openings
 
     // Generate a map for all members that can perform the missions
     const availabilityMap = Scheduler.availableMembersForJobMap(members, input.jobs, eligibility);
@@ -451,7 +452,7 @@ export class Scheduler {
   // Get sorted array of openings
   private static openSlots(
     jobs: readonly SchedulerJob[], horizon: ReadonlySet<string>,
-    doneAssignments: readonly SchedulerAssignment[], now:number,
+    doneAssignments: readonly SchedulerAssignment[], now:number, selection?:TimeRange,
   ): Opening[] {
     // Set of keys for filled slots
     const openings: Opening[] = [];
@@ -460,18 +461,20 @@ export class Scheduler {
       // Iterate over the days
       for (const day of [...new Set(job.days)].sort()) {
         // Check if in the horizon
-        if (!horizon.has(day) && day >= [...horizon].sort()[0]) continue;
+        if (!selection && !horizon.has(day) && day >= [...horizon].sort()[0]) continue;
         const planned = job.plannedStartAt && job.plannedEndAt ?
           {start:new Date(job.plannedStartAt).getTime(),end:new Date(job.plannedEndAt).getTime()} :
           clockRange(day,job.startHour,job.endHour);
         if (!planned) continue;
-        if(!horizon.size || planned.end<=now)continue;
-        const window={start:Math.max(planned.start,Math.ceil(now/60000)*60000),end:planned.end};
+        if(!selection && !horizon.size)continue;
+        const window=openingWindow(planned,selection,now);
+        if(!window)continue;
         const coverage=doneAssignments.filter(a=>!a.cancelled && a.jobId===job.id && a.day===day)
           .flatMap(a=>{const span=timelineRange(a.timeline)??clockRange(day,a.startHour||job.startHour,a.endHour||job.endHour);return span?[span]:[];});
         // Iterate over the slots
         const missing=missingSpans(window,coverage,numOfRequiredMembers);
         for (const [slot,span] of missing.entries()) {
+          if(selection && span.start>=selection.end)continue;
           // Check if the slot is filled
           // Create the opening
           openings.push(new Opening(job.id,job.name,day,slot,localClock(span.start),localClock(span.end),
@@ -605,5 +608,6 @@ export class Scheduler {
     return availableMape;
   }
 }
+
 
 

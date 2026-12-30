@@ -13,8 +13,11 @@ export const getSchedule = (): Promise<ScheduleData> => {
 }
 
 // Run the schedule algorithm. day is the earliest day that received a new assignment.
-export const runSchedule = (preview = false): Promise<{ assignmentCount: number, day: string | null, report?: ScheduleRunReport }> => {
-  return request<{ assignmentCount: number, day: string | null, report?: ScheduleRunReport }>(preview ? '/schedule?preview=1' : '/schedule', { method: 'POST' })
+export const runSchedule = (preview = false, day?: string): Promise<{ assignmentCount: number, day: string | null, report?: ScheduleRunReport }> => {
+  const params = new URLSearchParams()
+  if (preview) params.set('preview', '1')
+  if (day) params.set('day', day)
+  return request<{ assignmentCount: number, day: string | null, report?: ScheduleRunReport }>(`/schedule?${params}`, { method: 'POST' })
 }
 
 export const deleteSchedule = async (): Promise<ScheduleData> => {
@@ -68,3 +71,4 @@ export const getAvailableMembers = async (): Promise<AvailableMember[]> => {
     return [{ name: item.name, rank: item.rank ?? '' }]
   })
 }
+

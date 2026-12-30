@@ -367,6 +367,7 @@ export type RestCategorySummary = {
 }
 
 export type ScheduleRunReport = {
+    planningDay?: string
     required: number
     filled: number
     exhaustive: boolean
@@ -412,4 +413,5 @@ export type EntryResponse = {
     authenticationId: string
     payload: EntryPayload
 }
+
 
