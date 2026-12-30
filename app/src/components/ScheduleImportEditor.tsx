@@ -3,6 +3,7 @@ import type { DirectoryUser, MissionRecord, MissionOccurrenceRecord, ScheduleDat
 import { planningDayWindow } from '@shared/planningWindow.ts'
 import { workState, importMissionsOnDay } from '@shared/historyImportRules.ts'
 import { personCandidates, orderedTaskName } from '@shared/importMatching.ts'
+import { parseHistoryImportTable } from '@shared/historyImportTable.ts'
 import { retimeImportDraft, validImportInterval, type DraftInterval } from '@shared/importDraftTiming.ts'
 import { readFirstSheet } from '@shared/excelFuncs.ts'
 import type { ScheduleImportRow, ScheduleImportResult } from '@shared/scheduleImport.ts'
@@ -138,12 +139,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
     invalidateCell(indices[0]);setRows(old=>old.map((row,i)=>indices.includes(i)&&!row.excluded?{...row,missionId,roleLabel:roleFor(row,missionId)}:row));setPreview(null);setChecked(false)
   }
   function parseTable(data:readonly (readonly unknown[])[]){
-    const header=data[0]?.map(x=>String(x).trim())??[]
-    const keys=['משימה','שם','התחלה','סיום']
-    const indexes=keys.map(k=>header.indexOf(k))
-    if(indexes.some(i=>i<0))throw new Error('כותרות נדרשות: משימה, שם, התחלה, סיום')
-    const value=(row:readonly unknown[],index:number)=>String(row[index]??'').trim().replace(' ','T')
-    setDrafts(data.slice(1).filter(row=>row.some(x=>String(x??'').trim())).map(row=>({task:String(row[indexes[0]]??''),person:String(row[indexes[1]]??''),start:value(row,indexes[2]),end:value(row,indexes[3])})))
+    setDrafts(parseHistoryImportTable(data))
   }
   async function fileInput(file:File){
     setBusy(true);setMessage('');setPreview(null);setChecked(false)
@@ -187,7 +183,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       <p className="text-xs text-stone-600">הטבלה היומית מתחילה ב־05:00 ומסתיימת ב־05:00 למחרת. משימה שכבר החלה אך טרם הסתיימה תירשם עם התחלה בפועל וסיום מתוכנן; אין אישור עבודה עתידית.</p>
       <button className="self-start rounded-lg border border-emerald-700 p-2 text-emerald-800" disabled={busy||rows.length>0} onClick={loadDefined}>פתיחת טבלה מהמשימות המוגדרות לתאריך</button>
       <input className={field} type="file" accept="image/*,.xlsx,.xls,.csv" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void fileInput(f);e.target.value=''}}/>
-      <details><summary>הדבקת טבלה / פורמט Excel</summary><p className="text-xs">עמודות: משימה, שם, התחלה, סיום. תאריך ושעה מלאים בפורמט YYYY-MM-DD HH:mm (טקסט).</p><textarea className={field} rows={3} value={paste} onChange={e=>setPaste(e.target.value)} disabled={busy}/><button className={btn} disabled={busy} onClick={()=>{try{parseTable(paste.split(/\r?\n/).map(r=>r.split('\t')))}catch(e){setMessage(String(e))}}}>קליטת טבלה</button></details>
+      <details><summary>הדבקת טבלה / פורמט Excel</summary><p className="text-xs">עמודות: תאריך, שעת התחלה, שעת סיום, משימה, שם. התאריך הוא יום ההתחלה בפועל (YYYY-MM-DD); שעת סיום מוקדמת או זהה מציינת את היום הבא. הפורמט הקודם עם תאריכים ושעות מלאים עדיין נתמך.</p><textarea className={field} rows={3} value={paste} onChange={e=>setPaste(e.target.value)} disabled={busy}/><button className={btn} disabled={busy} onClick={()=>{try{parseTable(paste.split(/\r?\n/).map(r=>r.split('\t')))}catch(e){setMessage(String(e))}}}>קליטת טבלה</button></details>
       {message&&<p role="status" className="rounded-lg bg-emerald-50 p-2 text-sm">{message}</p>}
       {rows.length>0&&<div className="flex flex-wrap items-center gap-2">
         <button className={view==='grid'?btn:'rounded-xl border p-2'} onClick={()=>setView('grid')} disabled={busy}>טבלת משמרות</button>

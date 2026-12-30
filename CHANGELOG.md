@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Accept separate date, start-clock, end-clock, task and person columns for structured history imports, including Excel serial date/time values and overnight intervals; preserve the legacy four-column format.
+
 - Improve browser OCR table geometry with local-contrast rules, conservative deskew, numeric retry and review-only recovery of one interior clock row. Recognize unique catalog headings in note columns while preserving unresolved text for manual review. Add synthetic geometry and clock-run tests.
 
 - Load the image-import wrapper with the initial application bundle to avoid obsolete lazy chunk URLs after deployments. Return genuine 404 responses for missing static and OCR assets rather than the application shell.

@@ -98,3 +98,19 @@ test('catalog headings preserve per-cell labels and unknown notes for manual rev
   ]);
   assert.deepEqual(catalogSections('טקסט לא מוכר','הערות',names),[{task:'הערות',text:'טקסט לא מוכר'}]);
 });
+
+ 
+import {parseHistoryImportTable} from '../../shared/historyImportTable.ts';
+test('split Excel dates and clock cells preserve midnight and support native Excel serials',()=>{
+  const header=['תאריך','שעת התחלה','שעת סיום','משימה','שם'];
+  const rows=parseHistoryImportTable([header,['2026-01-01','22:30','02:15','דוגמה','אדם לדוגמה'],[46023,0,0.5,'דוגמה','אדם נוסף'],['01/01/2026','10:00','10:00','דוגמה','אדם לדוגמה']]);
+  assert.equal(rows[0].start,'2026-01-01T22:30');
+  assert.equal(rows[0].end,'2026-01-02T02:15');
+  assert.equal(rows[1].start,'2026-01-01T00:00');
+  assert.equal(rows[1].end,'2026-01-01T12:00');
+  assert.equal(rows[2].end,'2026-01-02T10:00');
+  assert.throws(()=>parseHistoryImportTable([header,['2026-02-31','10:00','12:00','דוגמה','אדם']]),/שורה 2/);
+  assert.throws(()=>parseHistoryImportTable([header,['2026-01-01','','12:00','דוגמה','אדם']]),/שורה 2/);
+  const legacy=parseHistoryImportTable([['משימה','שם','התחלה','סיום'],['דוגמה','אדם','2026-01-01 08:00','2026-01-01 09:00']]);
+  assert.equal(legacy[0].start,'2026-01-01T08:00');
+});

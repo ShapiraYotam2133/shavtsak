@@ -231,7 +231,7 @@ returns only a fixed status. Do not use real sensitive data on an unapproved pub
 cloud service. No actual roster or schedule files are part of this change.
 
 Limitations: PDF and arbitrary spreadsheet layouts are not supported yet. Structured
-Excel/TSV columns are משימה, שם, התחלה, סיום, with text timestamps YYYY-MM-DD HH:mm.
+Excel/TSV supports the legacy columns משימה, שם, התחלה, סיום with text timestamps YYYY-MM-DD HH:mm, or separate columns תאריך, שעת התחלה, שעת סיום, משימה, שם. The new format accepts ISO/local calendar dates and ordinary Excel date/time serials. The date denotes the actual calendar start; an end clock earlier than or equal to the start is on the following date.
 Historical imports require existing mission definitions. Explicit historical reuse allows a recurring template to be materialized on a date before its configured start, respecting its weekday and clock range, without changing the template. Existing occurrence snapshots take precedence, including cancelled occurrences. OCR accuracy depends on
 image quality and table borders. Future assignments use the existing live editor.
 
