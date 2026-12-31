@@ -120,3 +120,40 @@ test('the adaptive objective can choose the less-used person with minimum rest, 
  previous.endAt=new Date(day+'T14:00');previous.endHour='14:00';
  assert.equal(Scheduler.plan(input).assignments[0]?.memberId,'A');
 });
+
+import {handoverQuality} from './handoverQuality.ts';
+test('handover score distinguishes the lead, complete outgoing patrol and exactly one outgoing guard',()=>{
+ const h=3600000,start=13*h;
+ const seat=(name:string,member:string,before:boolean)=>({name,member,start:before?5*h:start,end:before?start:21*h});
+ const before=[seat('מפקד סיור','L',true),seat('סיור','A',true),seat('סיור','B',true),seat('ש.ג','G',true),seat('תפוז','H',true)];
+ const good=[seat("מפקד כרמל ב'",'L',false),seat("כרמל ב'",'A',false),seat("כרמל ב'",'B',false),seat("כרמל ב'",'G',false)];
+ assert.deepEqual(handoverQuality([...before,...good],new Set([start])),{target:4,matched:4,penalty:0});
+ const bad=[good[0],good[1],good[3],seat("כרמל ב'",'H',false)];
+ assert.equal(handoverQuality([...before,...bad],new Set([start])).matched,3);
+});
+test('explicit officer handover exception is directional and does not allow other zero-rest transitions',()=>{
+ const start=new Date(day+'T05:00').getTime(),h=3600000;
+ const rules={restBeforeHours:8,restAfterHours:8,restAdvisory:false};
+ const officer=new Member(user('A'),1);
+ officer.credit('officer',{start:start-24*h,end:start},false,{missionName:'קצין מוצב',...rules});
+ assert.equal(officer.restConflicts({start,end:start+8*h},rules,'מפקד סיור').length,0);
+ assert.ok(officer.restConflicts({start,end:start+4*h},rules,'ש.ג').length>0);
+ const patrol=new Member(user('B'),1);
+ patrol.credit('patrol',{start:start-8*h,end:start},true,{missionName:'מפקד סיור',...rules});
+ assert.ok(patrol.restConflicts({start,end:start+24*h},rules,'קצין מוצב').length>0);
+ const reverseOrder=new Member(user('C'),1);
+ reverseOrder.credit('patrol',{start,end:start+8*h},true,{missionName:'סיור',...rules});
+ assert.equal(reverseOrder.restConflicts({start:start-24*h,end:start},rules,'קצין מוצב').length,0);
+});
+test('scheduler seed and improvement retain a complete handover if qualified and available',()=>{
+ const job=(id:string,name:string,startHour:string,endHour:string,minMembers:number,qualifications:string[],preferLastPatrol=false)=>({id,name,fairnessJobId:id,days:[day],startHour,endHour,minMembers,qualifications,minRank:'חייל',maxRank:'חייל',requireBreak:false,restBeforeHours:0,restAfterHours:0,preferLastPatrol});
+ const input:SchedulerInput={now:new Date(day+'T05:00').getTime(),ranks:[{name:'חייל',rankId:1}],users:[
+ {...user('L'),qualifications:['lead']},{...user('A'),qualifications:['member']},{...user('B'),qualifications:['member']},{...user('G'),qualifications:['guard','member']},{...user('H'),qualifications:['guard','member']},{...user('X'),qualifications:['member']},
+ ],jobs:[job('pl','מפקד סיור','05:00','13:00',1,['lead']),job('p','סיור','05:00','13:00',2,['member']),job('g','ש.ג','09:00','13:00',1,['guard']),job('bl',"מפקד כרמל ב'",'13:00','21:00',1,['lead'],true),job('b',"כרמל ב'",'13:00','21:00',3,['member'],true)],doneAssignments:[]};
+ const result=Scheduler.plan(input);
+ assert.equal(result.assignments.length,8);
+ const at=(id:string)=>result.assignments.filter(a=>a.jobId===id).map(a=>a.memberId);
+ assert.deepEqual(at('bl'),at('pl'));
+ assert.deepEqual([...at('b')].sort(),[...at('p'),...at('g')].sort());
+ assert.equal(result.report.handover.penalty,0);
+});

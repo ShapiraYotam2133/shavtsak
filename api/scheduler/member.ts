@@ -1,4 +1,5 @@
 import {isRestCreditTask,priorityCategory,mandatoryDutyRest} from './optimizationQuality.ts';
+import {allowsDirectOfficerToMorning} from '../../shared/restTransitions.ts';
 import { attendanceSpan, attendanceMinutes } from '../../shared/attendance.ts';
 import type { DayStatus, Rank } from '../../shared/systemTypes.tsx';
 import { DEFAULT_ASSIGNMENT_WEIGHT, DEFAULT_HORIZON } from './constants.tsx';
@@ -7,7 +8,7 @@ import type { PresenceStatus, TimeRange } from './types.ts';
 import { dateToDayKey, dayTimeToMiliseconds, shiftDay } from '../globals.ts';
 
 // Shift span type
-type DayAssignment = TimeRange & RestRules & { requireBreak:boolean; jobId:string; occurrenceKey?:string; priorityKey?:string; priorityRef?:string; workCredit:number; restCompatible:boolean };
+type DayAssignment = TimeRange & RestRules & { requireBreak:boolean; jobId:string; occurrenceKey?:string; priorityKey?:string; priorityRef?:string; workCredit:number; restCompatible:boolean; missionName?:string };
 
 // Member status type
 export type MemberStatus = {
@@ -109,24 +110,26 @@ export class Member {
 
   // Nearest rest-interrupting shift before and after a range (rest-compatible duties still occupy time).
   nearestShift(range: TimeRange, effectiveWork = false): {
-    previous: { end: number, requireBreak: boolean, restAfterHours:number } | null
+    previous: { end: number, requireBreak: boolean, restAfterHours:number, missionName?:string } | null
     nextStart: number | null
     nextBeforeHours: number
+    nextMissionName?:string
   } {
-    let previous: { end: number, requireBreak: boolean, restAfterHours:number } | null = null;
+    let previous: { end: number, requireBreak: boolean, restAfterHours:number, missionName?:string } | null = null;
     let nextStart: number | null = null;
     let nextBeforeHours=0;
+    let nextMissionName:string|undefined;
 
     // Find the nearest shift before and after the given time range
     for (const span of this.dayAssignments) {
       if(effectiveWork?span.workCredit===0:span.restCompatible)continue;
       if (span.end <= range.start && (previous === null || span.end > previous.end)) {
-        previous = { end: span.end, requireBreak: span.requireBreak,restAfterHours:span.restAfterHours };
+        previous = { end: span.end, requireBreak: span.requireBreak,restAfterHours:span.restAfterHours,missionName:span.missionName };
       }
-      if (span.start >= range.end && (nextStart === null || span.start < nextStart)) {nextStart = span.start;nextBeforeHours=span.restBeforeHours;}
+      if (span.start >= range.end && (nextStart === null || span.start < nextStart)) {nextStart = span.start;nextBeforeHours=span.restBeforeHours;nextMissionName=span.missionName;}
     }
 
-    return { previous, nextStart, nextBeforeHours };
+    return { previous, nextStart, nextBeforeHours, nextMissionName };
   }
 
   // Check if the member is in the horizon
@@ -170,7 +173,7 @@ export class Member {
       this.jobHours.set(jobId,this.hoursOf(jobId)+duration);
       const rules=mandatoryDutyRest(settings.missionName??'',restRules({requireBreak,...settings}));
       const restCompatible=settings.missionName?isRestCreditTask(settings.missionName):countsAsRest(rules);
-      this.dayAssignments.push({ ...range, requireBreak, ...rules, jobId, occurrenceKey:key,priorityKey,priorityRef,workCredit,restCompatible });
+      this.dayAssignments.push({ ...range, requireBreak, ...rules, jobId, occurrenceKey:key,priorityKey,priorityRef,workCredit,restCompatible,missionName:settings.missionName });
     }
   }
   priorityCountOf(key:string):number { return this.priorityCounts.get(key)??0; }
@@ -183,7 +186,10 @@ export class Member {
   restConflicts(range:TimeRange,rules:RestRules,missionName?:string) {
     const current=missionName?isRestCreditTask(missionName):countsAsRest(rules);
     if(current)return [];
-    return this.dayAssignments.filter(span=>!span.restCompatible).flatMap(span=>restDeficits(range,rules,{
+    return this.dayAssignments.filter(span=>!span.restCompatible).filter(span=>
+      !allowsDirectOfficerToMorning(span.missionName??'',span.end,missionName??'',range.start)&&
+      !allowsDirectOfficerToMorning(missionName??'',range.end,span.missionName??'',span.start)
+    ).flatMap(span=>restDeficits(range,rules,{
       previous:span.end<=range.start ? span : null,
       next:span.start>=range.end ? span : null,
     },{current:false,previous:false,next:false}).map(deficit=>({...deficit,jobId:span.jobId,start:span.start,end:span.end})));

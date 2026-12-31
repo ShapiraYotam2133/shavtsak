@@ -4,6 +4,8 @@ import { dayTimeToMiliseconds, rankLevels, shiftDay } from '../globals.ts';
 import { meanRestRatio, restRatio, summarizeRest } from './restQuality.ts';
 import {balancedRestPenalty,countPenalty,normalizedSpread,priorityCategory,isRestCreditTask,priorityPressure,qualityWeights,weightedQuality} from './optimizationQuality.ts';
 import { boundedSearch } from './boundedSearch.ts';
+import {allowsDirectOfficerToMorning} from '../../shared/restTransitions.ts';
+import {handoverKind,isStandby,handoverCandidateRank,handoverQuality,type HandoverSeat} from './handoverQuality.ts';
 import { Eligibility } from './eligibility.ts';
 import { Fairness } from './fairness.ts';
 import { Member } from './member.ts';
@@ -27,12 +29,6 @@ type EmptyOpening = {
   range: NonNullable<ReturnType<Opening['range']>>
 };
 
-type PatrolSeat = {
-  member: Member
-  end: number
-  block: string
-  slot: number
-};
 
 // Scheduler class
 export class Scheduler {
@@ -59,7 +55,7 @@ export class Scheduler {
     Scheduler.sortOpenings(openings, scarcity);
 
     // Create the schedule
-    const incumbent = Scheduler.fill(openings, availabilityMap, eligibility, fairness, input.jobs, input.doneAssignments, members);
+    const incumbent = Scheduler.fill(openings, availabilityMap, eligibility, fairness, input.jobs, input.doneAssignments);
     return Scheduler.improve(input, openings, incumbent, rankIds, eligibility, fairness);
   }
 
@@ -79,9 +75,12 @@ export class Scheduler {
       const member = byName.get(item.memberId);
       if (opening && member) original.set(opening,member);
     }
-    // Keep dependent handovers and their predecessor rows fixed until the dependency model is explicit.
-    const dependencies = input.jobs.some(job => job.preferLastPatrol);
-    const fixed = (opening: Opening) => dependencies && (opening.preferLastPatrol || opening.jobName.startsWith('סיור -'));
+    // Saved assignments remain immutable; generated patrols, watches and
+    // standby seats remain movable together.
+    const saved = Scheduler.handoverSeats(input.jobs,input.doneAssignments);
+    const relevant = new Set(openings.filter(o=>isStandby(o.jobName)).map(o=>o.range()!.start));
+    const generatedEnds = new Set(openings.filter(o=>handoverKind(o.jobName)&&!isStandby(o.jobName)).map(o=>o.range()!.end));
+    for(const s of saved)if(isStandby(s.name)&&generatedEnds.has(s.start))relevant.add(s.start);
     const place = (opening: Opening, member: Member) => {
       member.credit(opening.fairnessJobId,opening.range()!,opening.requireBreak,{...opening.rest,missionName:opening.jobName,startHour:opening.startHour,occurrenceKey:opening.jobId+'|'+opening.day});
       chosen.set(opening,member);
@@ -90,11 +89,8 @@ export class Scheduler {
       member.release(opening.fairnessJobId,opening.range()!);
       chosen.delete(opening);
     };
-    const movable = openings.filter(opening => !fixed(opening));
-    const baseline = new Map<Opening, Member>();
-    for (const [opening,member] of original) {
-      if (!fixed(opening)) baseline.set(opening,member);
-    }
+    const movable = openings;
+    const baseline = original;
     // Compare members who could actually cover at least one of today's openings.
     // A person absent for the entire relevant shift is not a current peer.
     const comparable=new Map<string,Set<Member>>();
@@ -117,7 +113,6 @@ export class Scheduler {
     // Recomputing weights for each candidate would make plans incomparable.
     const pressure=Math.max(0,...[...priorityCohorts].map(([key,g])=>priorityPressure([...g].map(m=>m.priorityCountOf(key)))));
     const weights=qualityWeights(pressure);
-    for(const [opening,member] of original)if(fixed(opening))place(opening,member);
     // Overall hours are compared within peers with the same current eligible categories.
     const hourCohorts=new Map<string,Member[]>();
     for(const m of members){
@@ -131,7 +126,8 @@ export class Scheduler {
       const range=opening.range()!;
       const neighbors=member.nearestShift(range);
       return {categoryId:opening.fairnessJobId,label:opening.jobName,durationHours:(range.end-range.start)/3600000,
-        requiredBeforeHours:opening.rest.restBeforeHours,requiredAfterHours:opening.rest.restAfterHours,
+        requiredBeforeHours:neighbors.previous&&allowsDirectOfficerToMorning(neighbors.previous.missionName??'',neighbors.previous.end,opening.jobName,range.start)?0:opening.rest.restBeforeHours,
+        requiredAfterHours:neighbors.nextStart!==null&&allowsDirectOfficerToMorning(opening.jobName,range.end,neighbors.nextMissionName??'',neighbors.nextStart)?0:opening.rest.restAfterHours,
         beforeHours:neighbors.previous?(range.start-neighbors.previous.end)/3600000:null,
         afterHours:neighbors.nextStart!==null?(neighbors.nextStart-range.end)/3600000:null};
     });
@@ -150,7 +146,7 @@ export class Scheduler {
       // Cap the planning credit to avoid rewarding a distant historic shift or
       // absent time as if it were unlimited rest. Both sides are evaluated.
       const duration=(range.end-range.start)/3600000;
-      return {duration,before:Math.max(0,Math.min(24,before)),after:Math.max(0,Math.min(24,after)),requiredBefore:Math.max(opening.rest.restBeforeHours,neighbors.previous?.restAfterHours??0),requiredAfter:Math.max(opening.rest.restAfterHours,neighbors.nextBeforeHours)};
+      return {duration,before:Math.max(0,Math.min(24,before)),after:Math.max(0,Math.min(24,after)),requiredBefore:neighbors.previous&&allowsDirectOfficerToMorning(neighbors.previous.missionName??'',neighbors.previous.end,opening.jobName,range.start)?0:Math.max(opening.rest.restBeforeHours,neighbors.previous?.restAfterHours??0),requiredAfter:neighbors.nextStart!==null&&allowsDirectOfficerToMorning(opening.jobName,range.end,neighbors.nextMissionName??'',neighbors.nextStart)?0:Math.max(opening.rest.restAfterHours,neighbors.nextBeforeHours)};
     });
     const planningRestRatio=()=>meanRestRatio(restSamples().map(s=>restRatio(s.duration,s.before,s.after)));
     const metrics = () => {
@@ -165,11 +161,14 @@ export class Scheduler {
       const count = priority.length ? (1-priorityShare)*ordinaryPenalty+priorityShare*priorityPenalty : ordinaryPenalty;
       return { rest, hours, count };
     };
-    const score = () => weightedQuality(metrics(),weights);
+    const handoverHistory=saved.filter(s=>relevant.has(s.start)||relevant.has(s.end));
+    const handover = () => handoverQuality([...handoverHistory,...[...chosen].flatMap(([o,m])=>handoverKind(o.jobName)?[{...o.range()!,name:o.jobName,member:m.name}]:[])],relevant);
+    // Soft link cost; coverage remains the search's first objective.
+    const score = () => relevant.size?(weightedQuality(metrics(),weights)+.5*handover().penalty)/1.5:weightedQuality(metrics(),weights);
     const search = boundedSearch({
       items:movable, incumbent:baseline, score, place, release,
       candidates:opening => fairness.rank(cohorts.get(opening.fairnessJobId)??[], Scheduler.eligibleFor(opening,cohorts,eligibility),opening.fairnessJobId,isRestCreditTask(opening.jobName)?null:opening.range(),priorityCategory(opening.jobName,opening.startHour)),
-      budgetMs:8000, nodeLimit:25000, localBudgetMs:3000,
+      budgetMs:15000, nodeLimit:50000, localBudgetMs:10000,
     });
     for (const [opening,member] of search.placements) place(opening,member);
     const assignments = [...chosen].map(([opening,member])=>Scheduler.assignmentOf(member,opening));
@@ -193,9 +192,9 @@ export class Scheduler {
     });
     const quality=metrics();
     return {assignments, report:{required:openings.length,filled:assignments.length,unfilled,
-      exhaustive:search.complete&&!dependencies,dependenciesPreserved:dependencies, nodes:search.nodes,
+      exhaustive:search.complete,dependenciesPreserved:false, handover:handover(), nodes:search.nodes,
       timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
-      score: weightedQuality(quality,weights), quality, optimizationWeights:weights, priorityPressure:pressure, planningRestRatio:planningRestRatio(), restByCategory:summarizeRest(observedRest())}};
+      score: score(), quality, optimizationWeights:weights, priorityPressure:pressure, planningRestRatio:planningRestRatio(), restByCategory:summarizeRest(observedRest())}};
   }
 
   // Return the eligible members for an opening
@@ -230,7 +229,6 @@ export class Scheduler {
     openings: readonly Opening[], availabiltyMap: ReadonlyMap<string, Member[]>,
     eligibility: Eligibility, fairness: Fairness,
     jobs: readonly SchedulerJob[], doneAssignments: readonly SchedulerAssignment[],
-    members: readonly Member[],
   ): ScheduledAssignment[] {
     // Array of placed members
     const placed: Placement[] = [];
@@ -238,54 +236,10 @@ export class Scheduler {
     // Set of filled slots
     const filled = new Set<string>();
 
-    // People already on a סיור block, finished rows first and new placements as they happen
-    const patrolIds = new Set(jobs.filter((job) => job.name.startsWith('סיור -')).map((job) => job.id));
-    const patrolSeats: PatrolSeat[] = [];
-    const memberByName = new Map(members.map((member) => [member.name, member]));
-    for (const assignment of doneAssignments) {
-      if(assignment.cancelled) continue;
-      if (!patrolIds.has(assignment.jobId)) continue;
-      const member = memberByName.get(assignment.memberId);
-      const job = schedulerJobForDay(jobs, assignment.jobId, assignment.day);
-      if (!member || !job) continue;
-      const range = timelineRange(assignment.timeline) ?? new Opening(
-        job.id, job.name, assignment.day, assignment.slot,
-        assignment.startHour || job.startHour,
-        assignment.endHour || job.endHour,
-        job.minRank, job.maxRank, job.qualifications, job.requireBreak,
-        job.fairnessJobId, job.preferLastPatrol,
-      ).range();
-      if (!range) continue;
-      patrolSeats.push({ member, end: range.end, block: `${job.id}|${assignment.day}`, slot: assignment.slot });
-    }
-
-    const rememberPatrol = (member: Member, opening: Opening, end: number) => {
-      if (!patrolIds.has(opening.jobId)) return;
-      patrolSeats.push({ member, end, block: `${opening.jobId}|${opening.day}`, slot: opening.slot });
-    };
-
-    const forgetPatrol = (opening: Opening, member: Member) => {
-      const index = patrolSeats.findIndex((seat) => seat.member === member && seat.block === `${opening.jobId}|${opening.day}` && seat.slot === opening.slot);
-      if (index >= 0) patrolSeats.splice(index, 1);
-    };
-
-    // Members of the סיור block that ended most recently before this seat starts
-    const lastPatrol = (opening: Opening): Member[] => {
-      const start = opening.range()?.start;
-      if (start == null) return [];
-      let bestEnd = -1;
-      let bestBlock = '';
-      for (const seat of patrolSeats) {
-        if (seat.end > start || seat.end < bestEnd) continue;
-        bestEnd = seat.end;
-        bestBlock = seat.block;
-      }
-      if (!bestBlock) return [];
-      return patrolSeats
-        .filter((seat) => seat.block === bestBlock)
-        .sort((left, right) => left.slot - right.slot)
-        .map((seat) => seat.member);
-    };
+    const savedHandover = Scheduler.handoverSeats(jobs,doneAssignments);
+    const preferred = (opening: Opening, candidate: Member) => handoverCandidateRank(opening.jobName,opening.range()!.start,candidate.name,
+      [...savedHandover,...placed.map(p=>({...p.range,name:p.opening.jobName,member:p.member.name}))]);
+    const dependent = (opening:Opening) => opening.preferLastPatrol||isStandby(opening.jobName);
 
     // Placement helper function
     const place = (member: Member, opening: Opening, range: NonNullable<ReturnType<Opening['range']>>) => {
@@ -297,7 +251,7 @@ export class Scheduler {
 
       placed.push({ member, opening, range, assignment });
       filled.add(Scheduler.slotKey(opening.jobId, opening.day, opening.slot));
-      rememberPatrol(member, opening, range.end);
+
     };
 
     // Drop a generated placement and free the member
@@ -306,7 +260,7 @@ export class Scheduler {
       const index = placed.indexOf(placement);
       if (index >= 0) placed.splice(index, 1);
       filled.delete(Scheduler.slotKey(placement.opening.jobId, placement.opening.day, placement.opening.slot));
-      forgetPatrol(placement.opening, placement.member);
+
     };
 
     // Rank members who can take this seat now. No reserve or starve filter.
@@ -341,7 +295,7 @@ export class Scheduler {
 
         for (const member of order) {
           for (const placement of donors) {
-            if (placement.member !== member || placement.opening.preferLastPatrol) continue;
+            if (placement.member !== member || dependent(placement.opening)) continue;
 
             unplace(placement);
             const replacement = rankedEligible(placement.opening, placement.range).find((candidate) => candidate !== member);
@@ -413,16 +367,10 @@ export class Scheduler {
       // Choose the first member from the ranked pool
       let chosen = orderedFor(opening, range, index)[0];
 
-      // Prefer someone from the סיור block that just ended
-      if (opening.preferLastPatrol) {
-        const taken = new Set(
-          placed
-            .filter((item) => item.opening.jobId === opening.jobId && item.opening.day === opening.day)
-            .map((item) => item.member.name),
-        );
-        const eligible = Scheduler.eligibleFor(opening, availabiltyMap, eligibility, true);
-        const biased = lastPatrol(opening).find((member) => !taken.has(member.name) && eligible.includes(member));
-        chosen = biased ?? chosen;
+      // Seed the exact departing team ahead of other eligible candidates.
+      if (dependent(opening)&&isStandby(opening.jobName)) {
+        const ranked=orderedFor(opening,range,index);
+        chosen=[...ranked].sort((a,b)=>preferred(opening,a)-preferred(opening,b))[0]??chosen;
       }
 
       if (!chosen) {
@@ -433,10 +381,10 @@ export class Scheduler {
     };
 
     for (const [index, opening] of openings.entries()) {
-      if (!opening.preferLastPatrol) fillSeat(opening, index);
+      if (!dependent(opening)) fillSeat(opening, index);
     }
     for (const [index, opening] of openings.entries()) {
-      if (opening.preferLastPatrol) fillSeat(opening, index);
+      if (dependent(opening)) fillSeat(opening, index);
     }
 
     // Repair empty openings. Each pass fills one hole, and only when the opened seat is refilled.
@@ -447,6 +395,17 @@ export class Scheduler {
     }
 
     return placed.map((item) => item.assignment);
+  }
+
+  private static handoverSeats(jobs:readonly SchedulerJob[],assignments:readonly SchedulerAssignment[]):HandoverSeat[]{
+    return assignments.flatMap(a=>{
+      if(a.cancelled)return [];
+      const job=schedulerJobForDay(jobs,a.jobId,a.day);
+      const name=a.timeline?.missionName??job?.name;
+      if(!name||!handoverKind(name))return [];
+      const range=timelineRange(a.timeline)??(job?clockRange(a.day,a.startHour||job.startHour,a.endHour||job.endHour):null);
+      return range?[{...range,name,member:a.memberId}]:[];
+    });
   }
 
   // Get all members

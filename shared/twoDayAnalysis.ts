@@ -2,6 +2,7 @@ import type { DirectoryUser, ScheduleSlot, MissionOccurrenceRecord } from './sys
 import { planningDayWindow, PLANNING_START_HOUR } from './planningWindow.ts'
 import { exportDateTime, savedSlotSpan, storedDay } from './scheduleExport.ts'
 import { normalizeTaskName } from './importMatching.ts'
+import {allowsDirectOfficerToMorning} from './restTransitions.ts'
 
 const HOUR=3600000
 type Span={start:number;end:number}
@@ -98,7 +99,7 @@ function personFlags(tasks:AnalysisTask[],firstDay:string,secondDay:string):{fla
       const gap=(next.start-prev.end)/HOUR
       minGapHours=minGapHours===null?gap:Math.min(minGapHours,gap)
       const before=next.policy?.beforeHours,after=prev.policy?.afterHours
-      const constraints=[{need:after,advisory:prev.policy?.advisory},{need:before,advisory:next.policy?.advisory}].filter(c=>c.need!==undefined)
+      const constraints=allowsDirectOfficerToMorning(prev.name,prev.end,next.name,next.start)?[]:[{need:after,advisory:prev.policy?.advisory},{need:before,advisory:next.policy?.advisory}].filter(c=>c.need!==undefined)
       const required=Math.max(0,...constraints.map(c=>c.need!))
       const pattern=fmt((prev.end-prev.start)/HOUR)+'–'+fmt(gap)+'–'+fmt((next.end-next.start)/HOUR)
       const context=prev.name+' ← '+next.name+' · '+exportDateTime(next.start)

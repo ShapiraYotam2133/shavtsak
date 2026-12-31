@@ -65,3 +65,4 @@ export function qualityWeights(pressure:number) {
 export function weightedQuality(quality:{rest:number;hours:number;count:number},weights:ReturnType<typeof qualityWeights>):number {
   return quality.rest*weights.rest+quality.hours*weights.hours+quality.count*weights.count;
 }
+

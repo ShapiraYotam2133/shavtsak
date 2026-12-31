@@ -109,3 +109,12 @@ test('ordinary zero-rest duties count as work; named Carmel B counts as rest eve
   assert.deepEqual(a.restPeriods.map(r=>(r.end-r.start)/3600000),[8,28])
   assert.equal(a.days[0].hours-a.days[0].restCompatibleHours,12)
 })
+
+
+test('officer to morning patrol is allowed but remains a dense sequence for review',()=>{
+ const rows=[slot('A','קצין מוצב','2026-01-01T05:00','2026-01-02T05:00',{restPolicy:policy(8,8)}),
+ slot('A','מפקד סיור','2026-01-02T05:00','2026-01-02T13:00',{restPolicy:policy(8,8)})];
+ const a=analyzeTwoDays(rows,[],[],selected).people[0];
+ assert.equal(a.flags.some(f=>f.kind==='rest-deficit'),false);
+ assert.equal(a.flags.some(f=>f.kind==='short-gap'),true);
+});
