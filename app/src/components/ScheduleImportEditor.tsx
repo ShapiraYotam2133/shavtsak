@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { DirectoryUser, MissionRecord, MissionOccurrenceRecord, ScheduleData } from '@shared/systemTypes.tsx'
 import { planningDayWindow } from '@shared/planningWindow.ts'
 import { workState, importMissionsOnDay } from '@shared/historyImportRules.ts'
-import { personCandidates, orderedTaskName } from '@shared/importMatching.ts'
+import { personCandidates, importedTaskName, normalizeTaskName, commandBase } from '@shared/importMatching.ts'
 import { parseHistoryImportTable } from '@shared/historyImportTable.ts'
 import { retimeImportDraft, validImportInterval, type DraftInterval } from '@shared/importDraftTiming.ts'
 import { readFirstSheet } from '@shared/excelFuncs.ts'
@@ -49,7 +49,9 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   const [date,setDate]=useState(day>today?today:day)
   const [allowEarlier,setAllowEarlier]=useState(false)
   const [validatedData,setValidatedData]=useState<ScheduleImportRow[]>([])
-  const choices=(key:string,earlier=allowEarlier)=>importMissionsOnDay(missions,occurrences,key,today,earlier)
+  const [addedMissions,setAddedMissions]=useState<MissionRecord[]>([])
+  const allMissions=[...missions,...addedMissions]
+  const choices=(key:string,earlier=allowEarlier)=>importMissionsOnDay(allMissions,occurrences,key,today,earlier)
   const [rows,setRows]=useState<Draft[]>([])
   const [busy,setBusy]=useState(false)
   const [message,setMessage]=useState('')
@@ -66,17 +68,33 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   useEffect(()=>{if(selectedCell)cellEditor.current?.scrollIntoView({block:'nearest'})},[selectedCell,view])
   const active=(r:Draft)=>!r.excluded&&Boolean(r.person||r.memberId||r.sourceText)
   const errorIndices=new Set(preview?.rows.filter(r=>r.action==='error').map(r=>resultIndices[r.index])??[])
+  const catalogNames=[...allMissions.map(m=>m.name),...occurrences.map(o=>o.name)]
+  const expectedTask=(r:DetectedRow)=>importedTaskName(r.task,r.positionInCell,r.explicitRole,catalogNames)
   function issues(r:Draft):string[]{
     if(!active(r))return []
     const reasons:string[]=[]
     if(r.reviewNote)reasons.push(r.reviewNote)
     if(!people.some(p=>p.name===r.memberId))reasons.push('לא נבחר משתמש מזוהה')
     const mission=choices(r.day).find(m=>m.id===r.missionId)
-    if(!mission)reasons.push('לא נבחרה משימה תקפה לתאריך; אם הוא קודם להגדרה, יש לאפשר שימוש בתבנית היסטורית')
+    const expected=expectedTask(r), key=normalizeTaskName(expected), base=commandBase(expected)
+    if(!mission){
+      const nameMatches=catalogNames.some(name=>normalizeTaskName(name)===key)
+      const candidates=[...choices(r.day),...choices(shiftImportDay(r.day,-1))]
+      const matches=missionMatches(candidates,expected,r.start,r.end)
+      if(!key)reasons.push('יש לבחור משימה')
+      else if(!nameMatches)reasons.push('לא קיימת הגדרה בשם "'+expected+'". יש להגדיר משימה נפרדת בניהול משימות'+(base?' (לא לשייך למשימת הצוות הרגילה)':''))
+      else if(matches.length>1)reasons.push('נמצאו כמה הגדרות מתאימות ל"'+expected+'"; יש לבחור את המופע הנכון')
+      else if(matches.length===1)reasons.push('נמצאה הגדרה מתאימה ל"'+expected+'"; יש לבחור אותה ביום המשימה המתאים')
+      else if(candidates.some(m=>normalizeTaskName(m.name)===key))reasons.push('קיימת הגדרה ל"'+expected+'" אך שעותיה אינן מכסות את השיבוץ; יש לבדוק את השעות ואת יום המשימה')
+      else reasons.push('קיימת הגדרה ל"'+expected+'" אך אינה תקפה ביום המשימה. בדקו את תוקף התאריכים, ימי השבוע והאפשרות לשימוש בתבנית היסטורית')
+    }else if(base&&normalizeTaskName(mission.name)===base){
+      reasons.push('תפקיד מפקד אינו משימת הצוות הרגילה. יש לבחור הגדרה נפרדת ל"'+expected+'"')
+    }
     const start=Date.parse(r.start),end=Date.parse(r.end)
     if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end)reasons.push('טווח השעות אינו תקין')
     else if(start>Date.now())reasons.push('המשימה טרם התחילה — ייבוא היסטורי מוגבל לעבודה שכבר החלה')
     const range=mission?missionInterval(mission,r.day):null
+    if(mission&&!range)reasons.push('המשימה שנבחרה אינה תקפה ביום זה')
     if(range&&(r.start<range.start||r.end>range.end))reasons.push('השעות אינן בתוך טווח המשימה שנבחרה')
     return reasons
   }
@@ -85,14 +103,13 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   const reviewIndices=new Set([...errorIndices,...unresolved])
   const nextReview=()=>{const cell=grid.cells.find(c=>c.indices.some(i=>reviewIndices.has(i)));if(cell){setView('grid');setSelectedCell(cell.key);cellEditor.current?.scrollIntoView({block:'nearest'})}else setView('list')}
   const invalidateCell=(i:number)=>{const cell=grid.cells.find(c=>c.indices.includes(i));if(cell)setApprovedCells(old=>old.filter(key=>key!==cell.key))}
-  const catalogNames=[...missions.map(m=>m.name),...occurrences.map(o=>o.name)]
   function roleFor(row:Draft,missionId:string){return choices(row.day).find(m=>m.id===missionId)?.name??row.roleLabel}
   function suggestedNames(r:Draft){return r.person&&!r.memberId?personCandidates(people,r.person):[]}
   function resolve(raw:DetectedRow,earlier=allowEarlier):Draft{
     const match=unique(personCandidates(people,raw.person))
     const startDay=raw.start.slice(0,10)
     const candidates=[...choices(startDay,earlier),...choices(shiftImportDay(startDay,-1),earlier)]
-    const roleLabel=orderedTaskName(raw.task,raw.explicitRole==='lead'?0:raw.positionInCell,catalogNames)
+    const roleLabel=expectedTask(raw)
     const matchMission=raw.explicitRole==='driver'?undefined:unique(missionMatches(candidates,roleLabel,raw.start,raw.end))
     return {...raw,memberId:match?.name??'',missionId:matchMission?.mission.id??'',day:matchMission?.day??startDay,roleLabel:matchMission?.mission.name??roleLabel}
   }
@@ -137,6 +154,47 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   }
   function cellMission(indices:number[],missionId:string){
     invalidateCell(indices[0]);setRows(old=>old.map((row,i)=>indices.includes(i)&&!row.excluded?{...row,missionId,roleLabel:roleFor(row,missionId)}:row));setPreview(null);setChecked(false)
+  }
+  // A missing historical role may be defined for one day only, using a commander template
+  // selected by the operator. Never alter an existing definition or bypass a cancelled occurrence.
+  function historicalTemplates(row:Draft){
+    const task=expectedTask(row), key=normalizeTaskName(task), startDay=row.start.slice(0,10)
+    if(!commandBase(task)||!validImportInterval(row.start,row.end)||Date.parse(row.start)>Date.now()||Date.parse(row.end)-Date.parse(row.start)>86400000)return []
+    const days=[startDay,shiftImportDay(startDay,-1)]
+    if(occurrences.some(o=>days.includes(o.day)&&o.cancelled&&normalizeTaskName(o.name)===key))return []
+    const available=days.flatMap(d=>choices(d,true))
+    if(missionMatches(available,task,row.start,row.end).length)return []
+    // A different overlapping shift with this name must be resolved rather than duplicated.
+    if(days.some(d=>choices(d,true).some(m=>{const range=missionInterval(m,d);return normalizeTaskName(m.name)===key&&range&&range.start<row.end&&range.end>row.start})))return []
+    return allMissions.filter(m=>Boolean(commandBase(m.name)))
+  }
+  async function createHistoricalRole(i:number,templateId:string){
+    const row=rows[i], template=historicalTemplates(row).find(m=>m.id===templateId)
+    if(!template)return
+    const task=expectedTask(row), key=normalizeTaskName(task), startDay=row.start.slice(0,10)
+    const sameRole=normalizeTaskName(template.name)===key
+    const name=sameRole?template.name:task
+    if(!window.confirm('ליצור הגדרה חד-פעמית של "'+name+'" לתאריך '+startDay+' בשעות שבטיוטה? הקיבולת, הדרגות וההכשרות יועתקו מהתבנית "'+template.name+'". הגדרת המשימה תישמר מיד; השיבוצים יישמרו רק לאחר אישור נפרד.'))return
+    setBusy(true);setMessage('')
+    try{
+      const fresh=await request<MissionRecord[]>('/missions')
+      const days=[startDay,shiftImportDay(startDay,-1)]
+      if(days.some(d=>importMissionsOnDay(fresh,occurrences,d,today,true).some(m=>{
+        const range=missionInterval(m,d)
+        return normalizeTaskName(m.name)===key&&range&&range.start<row.end&&range.end>row.start
+      })))throw new Error('כבר קיימת הגדרה חופפת לתפקיד זה. יש לרענן את המשימות ולבדוק שימוש בתבנית היסטורית.')
+      const created=await request<MissionRecord>('/missions',{method:'POST',body:JSON.stringify({
+        name,...(sameRole?{jobId:template.jobId}:{}),startDate:startDay,endDate:startDay,
+        weekdays:[new Date(startDay+'T12:00').getDay()],startHour:row.start.slice(11,16),endHour:row.end.slice(11,16),
+        minMembers:template.minMembers,maxMembers:template.maxMembers,minRank:template.minRank,maxRank:template.maxRank,
+        qualifications:template.qualifications,requireBreak:template.requireBreak,restBeforeHours:template.restBeforeHours,
+        restAfterHours:template.restAfterHours,restAdvisory:template.restAdvisory,preferLastPatrol:template.preferLastPatrol
+      })})
+      setAddedMissions(old=>[...old,created])
+      setRows(old=>old.map(r=>!r.excluded&&normalizeTaskName(expectedTask(r))===key&&r.start===row.start&&r.end===row.end?{...r,missionId:created.id,day:startDay,roleLabel:created.name}:r))
+      setApprovedCells([]);setPreview(null);setChecked(false)
+      setMessage('הוגדרה משימה חד-פעמית. יש לבצע בדיקת ייבוא ולאשר את השיבוצים בנפרד.')
+    }catch(err){setMessage(err instanceof Error?err.message:'יצירת המשימה נכשלה')}finally{setBusy(false)}
   }
   function parseTable(data:readonly (readonly unknown[])[]){
     setDrafts(parseHistoryImportTable(data))
@@ -212,6 +270,10 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
           {rows[i].excluded?<p className="col-span-3 rounded bg-stone-100 p-1 text-xs text-stone-600">לא לייבוא — אפשר להחזיר באמצעות החץ.</p>:<>
             <ImportRowTiming key={JSON.stringify([i,rows[i].day,rows[i].start,rows[i].end,rows[i].missionId])} row={rows[i]} range={rangeFor(rows[i])} busy={busy} onApply={interval=>changeTiming(i,interval)}/>
             {rowIssues[i].length>0&&<ul className="col-span-3 list-disc pr-5 text-xs text-red-800">{rowIssues[i].map(reason=><li key={reason}>{reason}</li>)}</ul>}
+            {!rows[i].missionId&&historicalTemplates(rows[i]).length>0&&<label className="col-span-3 rounded border border-amber-400 bg-white p-2 text-xs">יצירת הגדרת מפקד חד-פעמית לתאריך ולשעות בטיוטה, על בסיס תבנית קיימת:
+              <select className={field} disabled={busy} value="" onChange={ev=>{if(ev.target.value)void createHistoricalRole(i,ev.target.value)}}><option value="">בחרו תבנית להעתקה ואישור</option>{historicalTemplates(rows[i]).map(m=><option key={m.id} value={m.id}>{missionLabel(m)} · {m.minMembers}–{m.maxMembers} מקומות</option>)}</select>
+              ההגדרה תישמר רק לאחר אישור מפורש. לא יישמרו שיבוצים בשלב זה.
+            </label>}
             {rows[i].reviewNote&&<button className="col-span-3 rounded border border-amber-500 bg-white p-1 text-xs" disabled={busy} onClick={()=>change(i,{reviewNote:undefined})}>בדקתי את הטקסט והשעות בשורה זו</button>}
             {preview?.rows[resultIndices.indexOf(i)]?.message&&<p className="col-span-3 text-xs">{preview.rows[resultIndices.indexOf(i)].message}</p>}
           </>}

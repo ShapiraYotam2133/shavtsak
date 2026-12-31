@@ -99,7 +99,8 @@ function checkCapacity(ctx:Context,o:MissionOccurrence,span:TimeRange,exclude?:s
   const ranges=ctx.rows.filter(row=>!row.cancelled&&row.jobId===o.missionId&&rowDay(row)===o.day&&String(row._id)!==exclude)
     .flatMap(row=>{const r=timelineRange(rowTimeline(row,ctx));return r&&overlap(r,span)?[r]:[];});
   const points=[span.start,...ranges.map(r=>Math.max(r.start,span.start)).filter(t=>t<span.end)];
-  if(points.some(t=>ranges.filter(r=>r.start<=t&&t<r.end).length>=o.maxMembers))throw error('mission_full','אין מקום פנוי לאורך כל פרק הזמן הנבחר');
+  const peak=Math.max(...points.map(t=>ranges.filter(r=>r.start<=t&&t<r.end).length));
+  if(peak>=o.maxMembers)throw error('mission_full',`אין מקום פנוי במשימה ${o.name}: ${peak} שיבוצים חופפים מתוך ${o.maxMembers} מקומות. יש לבדוק את המשימה או את השיבוצים הקיימים.`);
 }
 async function createRow(ctx:Context,o:MissionOccurrence,memberId:string,span:TimeRange,session:ClientSession,reason?:string,exclude?:string){
   checkCapacity(ctx,o,span,exclude);
@@ -241,7 +242,8 @@ export async function importCompletedAssignments(input: unknown, apply: boolean,
             exact.done=completed;exact.locked=true;
             confirms.push(exact);results.push({index,action:'confirm',message:completed?'אימות שיבוץ שהסתיים':'אימות התחלת עבודה בלבד'});continue;
           }
-          if(existingRows.some(r=>overlap(timelineRange(rowTimeline(r,ctx))!,span)))throw error('overlap','חפיפה עם שיבוץ קיים');
+          const conflicting=existingRows.find(r=>{const range=timelineRange(rowTimeline(r,ctx));return range&&overlap(range,span);});
+          if(conflicting){const timeline=rowTimeline(conflicting,ctx);throw error('overlap',`חפיפה עם שיבוץ קיים: ${timeline.missionName} (${timeline.startHour}–${timeline.endHour})`);}
           checkCapacity(ctx,o,span);
           const timeline=segmentTimeline(baseTimeline(o),start,end);
           const row:Row={_id:new mongoose.Types.ObjectId(),memberId:item.memberId,jobId:o.missionId,day:o.day,timeline,segmentKey:timeline.startAt.toISOString(),timestamp:new Date(),done:completed,locked:true,actualStartAt:new Date(start),...(completed?{actualEndAt:new Date(end)}:{})};

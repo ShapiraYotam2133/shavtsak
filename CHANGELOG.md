@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep command roles distinct in history imports, recognize grammatical and layout aliases, explain missing/date/clock/capacity conflicts, and allow explicit one-day command definitions copied from an existing command template without saving assignments.
+
 - Accept separate date, start-clock, end-clock, task and person columns for structured history imports, including Excel serial date/time values and overnight intervals; preserve the legacy four-column format.
 
 - Improve browser OCR table geometry with local-contrast rules, conservative deskew, numeric retry and review-only recovery of one interior clock row. Recognize unique catalog headings in note columns while preserving unresolved text for manual review. Add synthetic geometry and clock-run tests.

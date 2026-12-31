@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {personCandidates,orderedTaskName,normalizeImportText} from '../../shared/importMatching.ts';
+import {personCandidates,orderedTaskName,normalizeImportText,normalizeTaskName,commandBase,importedTaskName} from '../../shared/importMatching.ts';
 
 test('unique first names resolve to full names; ambiguous first names never guess',()=>{
   const people=[{name:'אדם לדוגמה'},{name:'נועה ראשונה'},{name:'נועה שנייה'},{name:'נועה'}];
@@ -21,4 +21,18 @@ test('ordered OCR lines map first to existing paired role and remaining lines to
   assert.equal(orderedTaskName('קבוצה א',0,['קבוצה א']),'קבוצה א');
   assert.equal(orderedTaskName('קבוצה א ארוכה הערה',0,['קבוצה א','מפקד קבוצה א','קבוצה א ארוכה','מפקד קבוצה א ארוכה']),'קבוצה א ארוכה הערה');
   assert.equal(normalizeImportText('  קבוצה  א׳ '),'קבוצה א');
+});
+
+test('command aliases remain separate from ordinary task names',()=>{
+  const base='קבוצה א';
+  for(const variant of ['מפקדת קבוצה א׳','מפקד: קבוצה א','קבוצה א - מפקד','קבוצה א (מפקדת)']){
+    assert.equal(normalizeTaskName(variant),'מפקד קבוצה א');
+    assert.equal(commandBase(variant),base);
+    assert.notEqual(normalizeTaskName(variant),normalizeTaskName(base));
+  }
+  assert.equal(commandBase(base),undefined);
+  assert.equal(importedTaskName(base,0,'lead',[base]),'מפקד קבוצה א');
+  assert.equal(importedTaskName('מפקדת קבוצה א',undefined,undefined,[base]),'מפקדת קבוצה א');
+  assert.equal(importedTaskName(base,undefined,undefined,[base]),base);
+  assert.equal(importedTaskName(base,0,undefined,[base,'מפקדת קבוצה א']),'מפקד קבוצה א');
 });

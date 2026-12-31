@@ -3,10 +3,24 @@ export const normalizeImportText = (value:string) => value.normalize('NFKC').rep
 // OCR may interchange periods, quotation marks and gershayim in Hebrew task abbreviations.
 // Keep this separate from person matching and preserve all ordinary word boundaries.
 export function normalizeTaskName(value:string):string {
-  return normalizeImportText(value.normalize('NFKC')
+  const key=normalizeImportText(value.normalize('NFKC')
     .replace(/(?<=[א-ת])\s*[."״׳'‘’“”]\s*(?=[א-ת])/gu,'')
     .replace(/(?<=[א-ת])\.(?=\s|$)/gu,''));
+  // Command roles are distinct from the underlying task, but their grammatical and layout variants are equivalent.
+  return key.replace(/^מפקד(?:ת)?[\s:–—-]+(.+)$/u,'מפקד $1')
+    .replace(/^(.+?)\s*[-–—:(]\s*מפקד(?:ת)?\s*\)?$/u,'מפקד $1');
 }
+
+export function commandBase(name:string):string|undefined {
+  const key=normalizeTaskName(name);
+  return key.startsWith('מפקד ')?key.slice('מפקד '.length):undefined;
+}
+
+export function importedTaskName(source:string,position:number|undefined,explicitRole:string|undefined,names:readonly string[]):string {
+  if(explicitRole==='lead'&&!commandBase(source))return 'מפקד '+normalizeTaskName(source);
+  return orderedTaskName(source,position,names);
+}
+
 
 export function personCandidates<T extends {name:string}>(people:readonly T[], source:string):T[] {
   const key=normalizeImportText(source);
