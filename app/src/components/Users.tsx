@@ -1,3 +1,4 @@
+import {Clock24Input} from './DateTime24Input.tsx'
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { faCheck, faDownload, faFileExport, faFileImport, faPen, faPlus, faSquareCheck, faTrash } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
@@ -403,7 +404,8 @@ export function Users() {
       : <div className="flex min-h-0 flex-1 items-center justify-center"><Loader /></div>
   }
 
-  const summary=summaryOpen&&statusUpdatedAt&&summaryMissions?attendanceHeadcount({people,missions:summaryMissions,ranks:rankRecords,qualificationCatalog:catalog,reportTimestamp:statusUpdatedAt,day:summaryDay,atTime:summaryTime}):null
+  const validSummaryTime=!summaryTime||/^([01]\d|2[0-3]):[0-5]\d$/.test(summaryTime)
+   const summary=summaryOpen&&statusUpdatedAt&&summaryMissions&&validSummaryTime?attendanceHeadcount({people,missions:summaryMissions,ranks:rankRecords,qualificationCatalog:catalog,reportTimestamp:statusUpdatedAt,day:summaryDay,atTime:summaryTime}):null
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
           <div className="flex shrink-0 items-center gap-2">
@@ -473,8 +475,8 @@ export function Users() {
           {!statusUpdatedAt?<p>טרם נטען דוח 1. יש לטעון דוח נוכחות כדי לחשב כוח אדם.</p>:<>
             <p className="text-xs text-stone-600">דוח אחרון: {formatUpdatedAt(statusUpdatedAt)}{!statusCurrent?' · ייתכן שנדרש עדכון':''}</p>
             <label className="text-sm">תאריך<select className={fieldClass+' w-full'} value={summaryDay} onChange={e=>setSummaryDay(e.target.value)}>{reportDayKeys(statusUpdatedAt).map(d=><option key={d} value={d}>{d.split('-').reverse().join('/')}</option>)}</select></label>
-            <label className="text-sm">ספירה בשעה מסוימת (אופציונלי)<div className="flex gap-2"><input type="time" className={fieldClass+' flex-1'} value={summaryTime} onChange={e=>setSummaryTime(e.target.value)}/><button className="rounded-lg border px-3" onClick={()=>setSummaryTime('')}>כל היום</button></div></label>
-            {summaryError?<p role="alert" className="text-red-700">{summaryError}</p>:!summary?<Loader/>:<>
+            <div className="text-sm">ספירה בשעה מסוימת (אופציונלי)<div className="flex gap-2"><Clock24Input className="flex-1" value={summaryTime} onChange={setSummaryTime}/><button className="rounded-lg border px-3" onClick={()=>setSummaryTime('')}>כל היום</button></div></div>
+            {!validSummaryTime?<p className="text-xs text-amber-800">יש להזין שעה תקינה בפורמט 24 שעות.</p>:summaryError?<p role="alert" className="text-red-700">{summaryError}</p>:!summary?<Loader/>:<>
               <p className="text-sm">{summaryTime?'נוכחים בשעה '+summaryTime:'נוכחים לפחות בחלק מיום קלנדרי (לא בהכרח בו-זמנית)'}: <strong>{summary.present}</strong> · כל היום: {summary.allDay}</p>
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-xl bg-emerald-50 p-3"><p>מפקדים</p><p className="text-3xl font-bold">{summary.commanders}</p><p className="text-xs">כל היום: {summary.commandersAllDay}</p></div>

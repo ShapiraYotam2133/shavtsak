@@ -1,7 +1,11 @@
-import {useState} from 'react'
+import {useEffect,useState} from 'react'
 import type {DirectoryUser,MissionRecord,MissionOccurrenceRecord,ScheduleData,ScheduleSlot} from '@shared/systemTypes.tsx'
 import {request} from '../../services/api.ts'
 import {getSchedule} from '../../services/scheduleService.tsx'
+import {listRanks} from '../../services/jobService.tsx'
+import {canListCandidate,candidatePresence,matchesMission,rankLevelsForCandidates,type CandidateRange} from '@shared/manualCandidates.ts'
+import {savedSlotSpan} from '@shared/scheduleExport.ts'
+import {DateTime24Input} from './DateTime24Input.tsx'
 import type {ScheduleImportResult,ScheduleImportRow} from '@shared/scheduleImport.ts'
 import {manualMissionBounds,manualHistoryState,defaultManualAction,manualSplitRows} from '@shared/manualHistory.ts'
 import {PopupComponent} from './PopupComponent.tsx'
@@ -34,12 +38,36 @@ export function LiveAssignmentEditor({mission,day,occurrence,slots,people,select
   const [allow,setAllow]=useState(false)
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
+  const [levels,setLevels]=useState<Map<string,number>|null>(null)
+  const [rankError,setRankError]=useState(false)
+  const [allowUnrecordedHistory,setAllowUnrecordedHistory]=useState(false)
+  useEffect(()=>{let active=true;listRanks().then(r=>{if(active)setLevels(rankLevelsForCandidates(r))}).catch(()=>{if(active)setRankError(true)});return()=>{active=false}},[])
   const slot=slots.find(s=>s.id===id)
   const needsMember=action==='add'||action==='replace'||action==='history'
   const needsSlot=action!=='add'&&action!=='occurrence'&&action!=='history'&&action!=='split'
   const ended=bounds.end<=Date.now()
   const historyState=manualHistoryState(bounds,Date.parse(historyStart),Date.parse(historyEnd),Date.now())
-  const splitRows=manualSplitRows(bounds,Date.parse(splitAt),firstName,secondName,mission.id,day,Date.now())
+  const now=Date.now(),cut=Date.parse(splitAt)
+  const splitRows=manualSplitRows(bounds,cut,firstName,secondName,mission.id,day,now)
+  const requirements=occurrence??mission
+  const slotSpan=slot?savedSlotSpan(slot):null
+  const validRange=(start:number,end:number):CandidateRange|null=>Number.isFinite(start)&&Number.isFinite(end)&&start<end?{start,end}:null
+  const firstRange=cut>bounds.start&&cut<bounds.end?validRange(bounds.start,cut):null
+  const secondRange=cut>bounds.start&&cut<bounds.end?validRange(cut,bounds.end):null
+  const memberRange=action==='history'&&historyState?validRange(Date.parse(historyStart),Date.parse(historyEnd)):
+    action==='replace'?slotSpan&&Date.parse(at)>=slotSpan.start?validRange(Date.parse(at),slotSpan.end):null:
+    action==='add'?validRange(Math.max(Date.parse(at),bounds.start),bounds.end):null
+  const candidates=(range:CandidateRange|null,exclude?:string|null)=>!levels||!range?[]:people.filter(p=>p.name!==exclude&&canListCandidate(p,requirements,levels,range,now,allowUnrecordedHistory&&(action==='history'||action==='split')))
+  const firstBase=candidates(firstRange),secondBase=candidates(secondRange)
+  const firstCandidates=firstBase.filter(p=>p.name!==secondName||!secondBase.some(s=>s.name===secondName))
+  const secondCandidates=secondBase.filter(p=>p.name!==firstName||!firstBase.some(s=>s.name===firstName))
+  const memberCandidates=candidates(memberRange,action==='replace'?slot?.memberName:undefined)
+  const allowedMember=memberCandidates.some(p=>p.name===name)
+  const allowedSplit=firstCandidates.some(p=>p.name===firstName)&&secondCandidates.some(p=>p.name===secondName)
+  const applicableRanges=action==='split'?[firstRange,secondRange]:[memberRange]
+  const missingHistory=(action==='history'||action==='split')&&levels&&applicableRanges.some(range=>range&&range.end<=now&&people.some(p=>matchesMission(p,requirements,levels)&&candidatePresence(p,range)==='unknown'))
+  const labelFor=(p:DirectoryUser,range:CandidateRange|null)=>p.name+' · '+(p.rank??'')+(range&&candidatePresence(p,range)==='unknown'?' · נוכחות לא מתועדת':'')
+  const emptyMessage=(list:DirectoryUser[],range:CandidateRange|null)=>list.length>0?null:<p className="text-xs text-amber-800">{!levels?rankError?'לא ניתן לטעון את הדרגות. פתחו את החלון מחדש.':'טוען נתוני דרגות…':!range?'יש לבחור טווח שעות תקין.':'לא נמצאו מועמדים בעלי התאמה ונוכחות מתועדת לכל הטווח.'}</p>
   function resetSplit(){setSplitPreview(null);setSplitConfirmed(false);setError('')}
   function resetHistory(){setHistoryPreview(null);setHistoryConfirmed(false);resetSplit();setError('')}
   const save=async()=>{
@@ -47,6 +75,7 @@ export function LiveAssignmentEditor({mission,day,occurrence,slots,people,select
     setBusy(true);setError('')
     try{
       if(action==='split'){
+        if(!allowedSplit)throw new Error('יש לבחור שני משתמשים מתאימים לכל אחד מטווחי השיבוץ')
         const rows=manualSplitRows(bounds,Date.parse(splitAt),firstName,secondName,mission.id,day,Date.now())
         if(!rows)throw new Error('יש לבחור שני אנשים שונים ושעת חילוף בתוך המופע')
         const apply=Boolean(splitConfirmed&&splitPreview&&JSON.stringify(splitPreview.rows)===JSON.stringify(rows))
@@ -60,6 +89,7 @@ export function LiveAssignmentEditor({mission,day,occurrence,slots,people,select
         }
         return
       }
+      if(needsMember&&!allowedMember)throw new Error('יש לבחור משתמש מתאים לטווח השיבוץ')
       if(action==='history'){
         const state=manualHistoryState(bounds,Date.parse(historyStart),Date.parse(historyEnd),Date.now())
         if(!state)throw new Error('יש לבחור התחלה שכבר התרחשה וסיום מאוחר יותר, בתוך שעות המשימה')
@@ -93,35 +123,42 @@ export function LiveAssignmentEditor({mission,day,occurrence,slots,people,select
         <option value="add" disabled={ended}>שיבוץ ידני (נעול)</option><option value="history" disabled={bounds.start>Date.now()}>תיעוד שיבוץ שבוצע בעבר</option><option value="finish">סיום בפועל</option><option value="replace">החלפה מזמן מסוים</option>
         <option value="split">חלוקה לשני משובצים (נעול)</option><option value="cancel">ביטול שיבוץ עתידי</option><option value="lock">נעילה / ביטול נעילה</option><option value="occurrence">שינוי סיום או כמות במופע</option>
       </select></label>
+      {(action==='split'||needsMember)&&<>
+        <p className="text-xs text-stone-600">מוצגים בעלי דרגה והכשרות מתאימות שנוכחים לפי דוח הנוכחות לכל טווח השיבוץ. ההתאמה מתעדכנת בשינוי השעות.</p>
+        {missingHistory&&<label className="flex gap-2 text-xs"><input type="checkbox" checked={allowUnrecordedHistory} disabled={busy} onChange={e=>{setAllowUnrecordedHistory(e.target.checked);resetHistory()}}/>תיעוד עבר בלבד: הצג גם מועמדים מתאימים שנוכחותם אינה מתועדת, לאימות ידני.</label>}
+      </>}
       {action==='split'&&<>
         <p className="text-sm text-stone-600">בחרו מי ביצע את החלק הראשון ומי מבצע את החלק השני. שני החלקים יכסו את המופע ברצף ויישמרו נעולים, לאחר בדיקה ואישור.</p>
-        <label>משובץ לפני החילוף<select className={field} disabled={busy} required value={firstName} onChange={e=>{setFirstName(e.target.value);resetSplit()}}>
-          <option value="">בחר משתמש</option>{people.filter(p=>p.name!==secondName).map(p=><option key={p.name} value={p.name}>{p.name} · {p.rank}</option>)}
+        <label>משובץ לפני החילוף<select className={field} disabled={busy} required value={firstCandidates.some(p=>p.name===firstName)?firstName:''} onChange={e=>{setFirstName(e.target.value);resetSplit()}}>
+          <option value="">בחר משתמש</option>{firstCandidates.map(p=><option key={p.name} value={p.name}>{labelFor(p,firstRange)}</option>)}
         </select></label>
-        <label>שעת החילוף<input className={field} type="datetime-local" disabled={busy} required value={splitAt} onChange={e=>{setSplitAt(e.target.value);resetSplit()}}/></label>
-        <label>משובץ אחרי החילוף<select className={field} disabled={busy} required value={secondName} onChange={e=>{setSecondName(e.target.value);resetSplit()}}>
-          <option value="">בחר משתמש</option>{people.filter(p=>p.name!==firstName).map(p=><option key={p.name} value={p.name}>{p.name} · {p.rank}</option>)}
+        {emptyMessage(firstCandidates,firstRange)}
+        <DateTime24Input label="שעת החילוף" disabled={busy} required value={splitAt} onChange={v=>{setSplitAt(v);resetSplit()}}/>
+        <label>משובץ אחרי החילוף<select className={field} disabled={busy} required value={secondCandidates.some(p=>p.name===secondName)?secondName:''} onChange={e=>{setSecondName(e.target.value);resetSplit()}}>
+          <option value="">בחר משתמש</option>{secondCandidates.map(p=><option key={p.name} value={p.name}>{labelFor(p,secondRange)}</option>)}
         </select></label>
-        {splitRows&&<div className="rounded-lg bg-emerald-50 p-2 text-xs space-y-1">{splitRows.map(row=><p key={row.memberId}><b>{row.memberId}</b> · <span dir="ltr">{local(new Date(row.startAt)).replace('T',' ')} – {local(new Date(row.endAt)).replace('T',' ')}</span></p>)}</div>}
+        {emptyMessage(secondCandidates,secondRange)}
+        {splitRows&&allowedSplit&&<div className="rounded-lg bg-emerald-50 p-2 text-xs space-y-1">{splitRows.map(row=><p key={row.memberId}><b>{row.memberId}</b> · <span dir="ltr">{local(new Date(row.startAt)).replace('T',' ')} – {local(new Date(row.endAt)).replace('T',' ')}</span></p>)}</div>}
         <p className="text-xs text-stone-600">שעות עבר יתועדו בפועל; שעות עתיד יישמרו כתכנון בלבד. לא יוחלף תיעוד קיים סותר.</p>
         {splitPreview&&<><div role="status" className="rounded-lg bg-emerald-50 p-2 text-xs">{splitPreview.messages.map((message,i)=><p key={i}>{splitPreview.rows[i].memberId}: {message}</p>)}</div><label className="flex gap-2"><input type="checkbox" checked={splitConfirmed} disabled={busy} onChange={e=>setSplitConfirmed(e.target.checked)}/>אני מאשר את החלוקה ואת שעות העבר שבוצעו בפועל, ואת נעילת שני החלקים.</label></>}
       </>}
       {needsSlot&&<label>שיבוץ<select className={field} required value={id} onChange={e=>setId(e.target.value)}><option value="">בחר שיבוץ</option>{slots.filter(s=>s.id&&!s.cancelled).map(s=><option key={s.id} value={s.id}>{s.memberName} · {s.startHour}–{s.endHour}{s.locked?' (נעול)':''}</option>)}</select></label>}
       {needsMember&&<><SearchBar value={query} onChange={setQuery} placeholder="חיפוש לפי שם"/>
-        <label>משתמש<select className={field} disabled={busy} required value={name} onChange={e=>{setName(e.target.value);resetHistory()}}><option value="">בחר משתמש</option>{people.filter(p=>p.name===name||p.name.includes(query.trim())).map(p=><option key={p.name} value={p.name}>{p.name} · {p.rank}</option>)}</select></label>
+        <label>משתמש<select className={field} disabled={busy} required value={allowedMember?name:''} onChange={e=>{setName(e.target.value);resetHistory()}}><option value="">בחר משתמש</option>{memberCandidates.filter(p=>p.name===name||p.name.includes(query.trim())).map(p=><option key={p.name} value={p.name}>{labelFor(p,memberRange)}</option>)}</select></label>
+        {emptyMessage(memberCandidates,memberRange)}
       </>}
-      {['add','replace','finish'].includes(action)&&<label>זמן השינוי<input className={field} type="datetime-local" required value={at} onChange={e=>setAt(e.target.value)}/></label>}
+      {['add','replace','finish'].includes(action)&&<DateTime24Input label="זמן השינוי" required disabled={busy} value={at} onChange={v=>{setAt(v);resetHistory()}}/>}
       {action==='history'&&<>
         <p className="text-sm text-stone-600">תיעוד היסטורי מיועד לעבודה שבוצעה באמת, ולא לשיבוץ עתידי. שעות ברירת המחדל הן שעות המופע; ניתן לתעד גם חלק ממנו.</p>
-        <label>התחלה בפועל<input className={field} type="datetime-local" disabled={busy} required value={historyStart} onChange={e=>{setHistoryStart(e.target.value);resetHistory()}}/></label>
-        <label>סיום בפועל / מתוכנן<input className={field} type="datetime-local" disabled={busy} required value={historyEnd} onChange={e=>{setHistoryEnd(e.target.value);resetHistory()}}/></label>
+        <DateTime24Input label="התחלה בפועל" disabled={busy} required value={historyStart} onChange={v=>{setHistoryStart(v);resetHistory()}}/>
+        <DateTime24Input label="סיום בפועל / מתוכנן" disabled={busy} required value={historyEnd} onChange={v=>{setHistoryEnd(v);resetHistory()}}/>
         {!historyState&&<p className="text-sm text-red-700">השעות חייבות להיות בתוך המופע, וההתחלה אינה יכולה להיות בעתיד.</p>}
         {historyState==='in_progress'&&<p className="text-sm text-amber-800">השיבוץ עדיין בעיצומו: רק ההתחלה תתועד בפועל.</p>}
         <p className="text-sm text-stone-600">השרת בודק חפיפה, קיבולת ותיעוד קיים. תיעוד עבר אינו אישור להתאמה או למנוחה לפי הכללים הנוכחיים.</p>
         {historyPreview&&<><p role="status" className="rounded-lg bg-emerald-50 p-2 text-sm">{historyPreview.message}</p><label className="flex gap-2"><input type="checkbox" disabled={busy} checked={historyConfirmed} onChange={e=>setHistoryConfirmed(e.target.checked)}/>אני מאשר את שעות העבודה בפועל; אם העבודה עדיין בעיצומה, הסיום מתוכנן בלבד.</label></>}
       </>}
       {action==='occurrence'&&<>
-        <label>סיום חדש<input className={field} type="datetime-local" required value={end} onChange={e=>setEnd(e.target.value)}/></label>
+        <DateTime24Input label="סיום חדש" required disabled={busy} value={end} onChange={setEnd}/>
         <label>מינימום משתתפים<input className={field} type="number" min="1" required value={min} onChange={e=>setMin(e.target.value)}/></label>
         <label>מקסימום משתתפים<input className={field} type="number" min="1" required value={max} onChange={e=>setMax(e.target.value)}/></label>
         <p className="text-sm text-stone-600">הקטנת הכמות דורשת לסיים תחילה את השיבוצים העודפים. הארכה בודקת זמינות ומנוחה של המשובצים הקיימים.</p>
@@ -132,7 +169,7 @@ export function LiveAssignmentEditor({mission,day,occurrence,slots,people,select
         {allow&&<label>נימוק חובה<textarea required className={field} value={reason} onChange={e=>setReason(e.target.value)}/></label>}
       </>}
       {error&&<p role="alert" className="text-red-700 text-sm">{error}</p>}
-      <button type="submit" disabled={busy||(needsMember&&!name)||(needsSlot&&!slot)||(allow&&!reason.trim())||(action==='split'&&(!splitRows||Boolean(splitPreview&&!splitConfirmed)))||(action==='add'&&ended)||(action==='history'&&(!historyState||Boolean(historyPreview&&!historyConfirmed)))} className="rounded-xl bg-emerald-600 p-2 text-white disabled:opacity-50">{busy?'בודק ושומר...':action==='split'?(splitPreview?'אישור ונעילת החלוקה':'בדיקת החלוקה'):action==='history'?(historyPreview?'אישור תיעוד ושמירה':'בדיקת תיעוד עבר'):'אישור ושמירה'}</button>
+      <button type="submit" disabled={busy||(needsMember&&!allowedMember)||(needsSlot&&!slot)||(allow&&!reason.trim())||(action==='split'&&(!splitRows||!allowedSplit||Boolean(splitPreview&&!splitConfirmed)))||(action==='add'&&ended)||(action==='history'&&(!historyState||Boolean(historyPreview&&!historyConfirmed)))} className="rounded-xl bg-emerald-600 p-2 text-white disabled:opacity-50">{busy?'בודק ושומר...':action==='split'?(splitPreview?'אישור ונעילת החלוקה':'בדיקת החלוקה'):action==='history'?(historyPreview?'אישור תיעוד ושמירה':'בדיקת תיעוד עבר'):'אישור ושמירה'}</button>
     </form>
   </PopupComponent>
 }

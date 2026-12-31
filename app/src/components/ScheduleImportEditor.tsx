@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import {DateTime24Input} from './DateTime24Input.tsx'
 import type { DirectoryUser, MissionRecord, MissionOccurrenceRecord, ScheduleData } from '@shared/systemTypes.tsx'
 import { activePlanWindow, withinPlanWindow, validHistoricalOccurrenceRange, defaultImportMode, inferFuturePlanDay, type ImportMode } from '@shared/plannedImportRules.ts'
 import { planningDayWindow } from '@shared/planningWindow.ts'
@@ -40,8 +41,8 @@ function ImportRowTiming({row,range,busy,planned,onApply}:{row:Draft;range:Draft
       </div>
     </div>
     {editing&&<div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-      <label>{planned?'התחלה מתוכננת':'התחלה בפועל'}<input type="datetime-local" className={field} value={start} disabled={busy} onChange={e=>setStart(e.target.value)}/></label>
-      <label>{planned?'סיום מתוכנן':'סיום בפועל / מתוכנן'}<input type="datetime-local" className={field} value={end} disabled={busy} onChange={e=>setEnd(e.target.value)}/></label>
+      <DateTime24Input label={planned?'התחלה מתוכננת':'התחלה בפועל'} value={start} disabled={busy} onChange={setStart}/>
+      <DateTime24Input label={planned?'סיום מתוכנן':'סיום בפועל / מתוכנן'} value={end} disabled={busy} onChange={setEnd}/>
       {!valid&&<p className="text-red-700 sm:col-span-2">הסיום חייב להיות אחרי ההתחלה.</p>}
       <button type="button" className={btn+' sm:col-span-2'} disabled={busy||!valid} onClick={()=>{onApply({start,end});setEditing(false)}}>עדכון השעות בטיוטה</button>
     </div>}
@@ -379,8 +380,8 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       <td><select className={field} disabled={busy} value={r.missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{choices(r.day).map(m=><option key={m.id} value={m.id}>{missionLabel(m)}</option>)}</select></td>
       <td><input className={field} type="date" max={today} disabled={busy} value={r.day} onChange={e=>change(i,{day:e.target.value,missionId:''})}/></td>
       <td><input className={field} list="import-people" disabled={busy} placeholder="חיפוש שם" value={r.memberId} onChange={e=>change(i,{memberId:e.target.value})} onBlur={e=>resolveTypedName(i,e.target.value)}/>{canSaveAlias(r)&&<button type="button" disabled={busy} className="mt-1 rounded border p-1 text-xs" onClick={()=>void saveAlias(i)}>שמירת כינוי</button>}</td>
-      <td><input className={field} type="datetime-local" disabled={busy} value={r.start} onChange={e=>change(i,{start:e.target.value})}/></td>
-      <td><input className={field} type="datetime-local" disabled={busy} value={r.end} onChange={e=>change(i,{end:e.target.value})}/></td>
+      <td><DateTime24Input disabled={busy} value={r.start} onChange={v=>change(i,{start:v})}/></td>
+      <td><DateTime24Input disabled={busy} value={r.end} onChange={v=>change(i,{end:v})}/></td>
       <td className={reviewIndices.has(i)?'text-red-700':'text-emerald-800'}>{r.excluded?'לא לייבוא':preview?.rows[resultIndices.indexOf(i)]?.message??(unresolved.has(i)?rowIssues[i].join(' · '):active(r)?'מותאם':'')}{canCreateOneOff(r)&&oneOffForm(i)}{!r.excluded&&r.reviewNote&&<button className="block rounded border p-1 text-xs" disabled={busy} onClick={()=>change(i,{reviewNote:undefined})}>בדקתי את השורה</button>}</td><td><button disabled={busy} aria-label={r.excluded?'החזרה לייבוא':'לא לייבא שורה'} onClick={()=>change(i,{excluded:!r.excluded,...(r.excluded&&r.explicitRole==='driver'?{reviewNote:'יש לבחור תפקיד מתאים לנהיגה'}:{})})}>{r.excluded?'↶':'×'}</button></td>
       </tr>)}</tbody></table></div>}
       <datalist id="import-people">{people.map(p=><option key={p.name} value={p.name} label={(p.aliases??[]).join(", ")}/>)}</datalist>
