@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a read-only two-operational-day analysis of saved assignments, with per-person occupied/unassigned hours, rest-compatible time using stored policies, daily and aggregate summaries, complete task sequences, and review flags for overlaps, documented rest gaps, and repeated shifts.
+
 - Keep the daily export at six four-hour bands, omit redundant guard clocks and overnight dates, label the readiness handover, and stack miscellaneous occurrences independently in the extra-duties column. Preserve full dated records in the detail sheet.
 
 - Export only the selected operational day from the schedule arrows. Build the timetable from saved dated assignments rather than a fixed name/shift list, include overnight carry-over and one-off tasks, and add a complete dated assignment detail sheet.

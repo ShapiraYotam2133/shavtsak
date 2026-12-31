@@ -8,6 +8,8 @@ import { listUsers } from '../../services/userService.tsx'
 import { PLANNING_START_HOUR } from '@shared/planningWindow.ts'
 import { attendanceSpan } from '@shared/attendance.ts'
 import { exportAssignmentsExcel } from '@shared/excelFuncs.ts'
+import { analyzeTwoDays,type TwoDayAnalysis } from '@shared/twoDayAnalysis.ts'
+import { TwoDayAnalysisPanel } from './TwoDayAnalysisPanel.tsx'
 import { scheduledDays, WEEKDAY_LABELS, type DirectoryUser, type MissionRecord, type MissionOccurrenceRecord, type ScheduleData, type ScheduleRunReport, type RestCategorySummary, type Weekday, type ScheduleSlot } from '@shared/systemTypes.tsx'
 import { useBarActions, type BarAction } from './ActionBar.tsx'
 import { Loader } from './Loader.tsx'
@@ -376,6 +378,8 @@ export function Assignments() {
   const [exportPhase, setExportPhase] = useState<ExportPhase>('idle')
   const [deleteStep, setDeleteStep] = useState<0 | 1>(0)
   const [pending, setPending] = useState(false)
+  const [analysisReport,setAnalysisReport]=useState<TwoDayAnalysis|null>(null)
+  const [analysisBusy,setAnalysisBusy]=useState(false)
   const [runReport, setRunReport] = useState<ScheduleRunReport | null>(null)
   const [reportPreview, setReportPreview] = useState(false)
   const [notice, setNotice] = useState<{ text: string, tone: 'ok' | 'error' } | null>(null)
@@ -694,7 +698,22 @@ export function Assignments() {
     })()
   }
 
-  const busy = pending || exportPhase === 'downloading'
+  const startAnalysis=async()=>{
+    if(pending||analysisBusy||exportLock.current)return
+    const day=selectedDay
+    setAnalysisBusy(true)
+    setNotice(null);setEditor(null);setRunReport(null)
+    try{
+      const [schedule,directory]=await Promise.all([getSchedule(),listUsers()])
+      const report=analyzeTwoDays(schedule.slots,directory.users,schedule.occurrences??[],day)
+      setAnalysisReport(report)
+      applySchedule(schedule)
+      setPeople(directory.users)
+    }catch(error){setNotice({text:error instanceof Error?error.message:'טעינת הניתוח נכשלה',tone:'error'})}
+    finally{setAnalysisBusy(false)}
+  }
+
+  const busy = pending || analysisBusy || exportPhase === 'downloading'
 
   const actions: BarAction[] = [
     {key:'import',label:'ייבוא שיבוצים',icon:faFileImport,tone:'primary',disabled:busy,pressed:editor==='import',onClick:()=>setEditor('import')},
@@ -862,6 +881,10 @@ export function Assignments() {
             <FontAwesomeIcon icon={faChevronRight} />
           </button>
         </div>
+
+        <button type="button" dir="rtl" className="shrink-0 self-center rounded-xl border border-emerald-200 bg-white px-3 py-1.5 text-xs font-medium text-emerald-800 disabled:opacity-50" disabled={busy} onClick={()=>void startAnalysis()}>
+          {analysisBusy?'מנתח...':'ניתוח שני שיבוצים אחרונים'}
+        </button>
 
         <div className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="relative min-h-full" style={{ height: Math.max(laneCount * LANE_HEIGHT + 8, 120) }}>
@@ -1123,6 +1146,8 @@ export function Assignments() {
           </div>
         </PopupComponent>
       )}
+
+      {analysisReport&&<TwoDayAnalysisPanel report={analysisReport} onClose={()=>setAnalysisReport(null)}/>}
 
       {runReport && (
         <PopupComponent title="תוצאות השיבוץ" onClose={() => setRunReport(null)}>

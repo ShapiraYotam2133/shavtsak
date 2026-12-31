@@ -12,6 +12,7 @@ import { AVAILABLE_DISTANCE } from '../scheduler/constants.tsx';
 import { Member } from '../scheduler/member.ts';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
 import { Scheduler } from '../scheduler/scheduler.ts';
+import { restRules } from '../scheduler/livePlanning.ts';
 import { timelineRange, clockRange } from '../scheduler/assignmentTimeline.ts';
 import type { SchedulerAssignment, SchedulerJob, SchedulerUser } from '../scheduler/types.ts';
 import { RANKS, scheduledDays, type ScheduleData, type ScheduleSlot } from '../../shared/systemTypes.tsx';
@@ -47,10 +48,20 @@ const readSchedule = async (): Promise<ScheduleData> => {
   const nameMap = new Map(users.map((user) => [user.name, user.name]));
   const missionMap = new Map(missions.map((mission) => [String(mission._id), mission]));
 
+  const occurrenceMap=new Map(occurrences.map(o=>[String(o._id),o]));
+
   // Create the slots
   const slots: ScheduleSlot[] = assignments.map((assignment) => {
     const mission = missionMap.get(assignment.jobId);
     const span = timelineRange(assignment.timeline) ?? (mission ? clockRange(storedDay(assignment),assignment.startHour || mission.startHour,assignment.endHour || mission.endHour) : null);
+    const key=assignment.timeline?.occurrenceKey ?? occurrenceKey(assignment.jobId,storedDay(assignment));
+    const snapshot=assignment.timeline??occurrenceMap.get(key);
+    // Report the saved policy, never a later change to a recurring template.
+    let restPolicy:ScheduleSlot['restPolicy'];
+    if(snapshot)try{
+      const rules=restRules(snapshot);
+      restPolicy={beforeHours:rules.restBeforeHours,afterHours:rules.restAfterHours,advisory:rules.restAdvisory};
+    }catch{ /* Missing or invalid policy remains unknown in analysis. */ }
 
     return {
       id: String(assignment._id),
@@ -58,7 +69,8 @@ const readSchedule = async (): Promise<ScheduleData> => {
       day: storedDay(assignment),
       startHour: assignment.timeline?.startHour ?? (assignment.startHour || mission?.startHour || ''),
       endHour: assignment.timeline?.endHour ?? (assignment.endHour || mission?.endHour || ''),
-      occurrenceKey: assignment.timeline?.occurrenceKey ?? occurrenceKey(assignment.jobId,storedDay(assignment)),
+      occurrenceKey: key,
+      restPolicy,
       fairnessJobId: assignment.timeline?.fairnessJobId ?? mission?.jobId,
       cancelled: assignment.cancelled, locked: assignment.locked, overrideReason: assignment.overrideReason,
       actualStartAt: assignment.actualStartAt?.toISOString(), actualEndAt: assignment.actualEndAt?.toISOString(),
@@ -514,4 +526,5 @@ router.get('/eligibility', async (req: Request, res: Response) => {
 });
 
 export default router;
+
 

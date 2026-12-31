@@ -13,7 +13,7 @@ const localDay = (d: Date) => d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.
 const clock = (ms: number) => { const d=new Date(ms);return pad(d.getHours())+':'+pad(d.getMinutes()) }
 export const exportDateTime = (ms: number) => localDay(new Date(ms))+' '+clock(ms)
 
-function storedDay(slot: ScheduleSlot): string {
+export function storedDay(slot: ScheduleSlot): string {
   return typeof slot.day==='string'?slot.day.slice(0,10):localDay(slot.day)
 }
 function shift(day: string, offset: number): string {
@@ -25,7 +25,7 @@ function clockOnDay(day: string, value: string): number|null {
   return Number.isFinite(+d)&&localDay(d)===day&&clock(+d)===value?+d:null
 }
 // Prefer dated persisted segments: the occurrence day may differ from the date a handover starts.
-function slotSpan(slot:ScheduleSlot):Span|null {
+export function savedSlotSpan(slot:ScheduleSlot):Span|null {
   if(slot.plannedStartAt!==undefined||slot.plannedEndAt!==undefined){
     const start=Date.parse(slot.plannedStartAt??''),end=Date.parse(slot.plannedEndAt??'')
     return Number.isFinite(start)&&Number.isFinite(end)&&start<end?{start,end}:null
@@ -102,7 +102,7 @@ export function dailyScheduleExport(slots:readonly ScheduleSlot[],day:string):Da
   for(const slot of slots){
     const person=slot.memberName||slot.memberId
     if(slot.cancelled||!person)continue
-    const span=slotSpan(slot)
+    const span=savedSlotSpan(slot)
     if(!span){
       const recorded=storedDay(slot)
       if(!/^\d{4}-\d{2}-\d{2}$/.test(recorded)||recorded>=previous&&recorded<=next)

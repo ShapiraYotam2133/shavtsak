@@ -283,6 +283,7 @@ export type ScheduleSlot = {
     actualStartAt?: string
     actualEndAt?: string
     fairnessJobId?: string
+    restPolicy?: { beforeHours:number; afterHours:number; advisory:boolean }
     cancelled?: boolean
     locked?: boolean
     overrideReason?: string
@@ -416,6 +417,7 @@ export type EntryResponse = {
     authenticationId: string
     payload: EntryPayload
 }
+
 
 
 

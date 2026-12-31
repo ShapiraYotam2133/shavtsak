@@ -7,11 +7,13 @@ export function PopupComponent({
   children,
   onClose,
   closeOnBackdrop = true,
+  wide = false,
 }: {
   title: string
   children: ReactNode
   onClose: () => void
   closeOnBackdrop?: boolean
+  wide?: boolean
 }) {
   const backdropPress = useRef<{ x: number; y: number; id: number } | null>(null)
   const backdropClick = useRef(false)
@@ -43,7 +45,7 @@ export function PopupComponent({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative flex max-h-[85dvh] w-full max-w-sm flex-col overflow-hidden rounded-3xl bg-white shadow-xl shadow-emerald-900/20"
+        className={`relative flex max-h-[85dvh] w-full ${wide?'max-w-4xl':'max-w-sm'} flex-col overflow-hidden rounded-3xl bg-white shadow-xl shadow-emerald-900/20`}
         onClick={(event) => event.stopPropagation()}
       >
         <button
@@ -61,3 +63,4 @@ export function PopupComponent({
     </div>
   )
 }
+
