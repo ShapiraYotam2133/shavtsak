@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Import a prepared operational-day roster as locked planned assignments, including next-calendar-day shifts, without confirming actual attendance. Validate future starts against the whole staged roster.
+- Explicitly preserve differing historical occurrence clocks without modifying the recurring template or existing saved work.
+
 - Open a separate, previewed and explicitly confirmed historical recording flow from the manual assignment editor for ended occurrences, using existing import validation.
 
 - Keep command roles distinct in history imports, recognize grammatical and layout aliases, explain missing/date/clock/capacity conflicts, and allow explicit one-day command definitions copied from an existing command template without saving assignments.

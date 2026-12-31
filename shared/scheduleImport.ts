@@ -5,6 +5,7 @@ export type ScheduleImportRow = {
   startAt: string
   endAt: string
   inProgress?: boolean
+  historicalOccurrence?: {startAt:string;endAt:string}
 }
 export type ImportRowResult = {
   index: number

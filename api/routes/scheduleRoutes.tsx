@@ -393,8 +393,12 @@ router.get('/fairness', async (_req: Request, res: Response) => {
 router.post('/import', async (req: Request,res:Response)=>{
   try {
     const apply=req.body?.apply===true;
-    if(apply&&req.body?.confirmed!==true)return sendError(res,400,'confirmation_required','יש לאשר שהעבודה בוצעה בפועל');
-    res.json(await importCompletedAssignments(req.body?.rows,apply,req.body?.allowEarlier===true));
+    const mode=req.body?.mode??'history';
+    if(mode!=='history'&&mode!=='planned')return sendError(res,400,'invalid','סוג ייבוא לא תקין');
+    if(mode==='planned'&&typeof req.body?.planDay!=='string')return sendError(res,400,'invalid_day','יש לבחור יום תכנון');
+    if(apply&&req.body?.confirmed!==true)return sendError(res,400,'confirmation_required',mode==='planned'?'יש לאשר שמירת התכנון הנעול':'יש לאשר שהעבודה בוצעה בפועל');
+    const reason=typeof req.body?.advisoryReason==='string'?req.body.advisoryReason.trim().slice(0,500):undefined;
+    res.json(await importCompletedAssignments(req.body?.rows,apply,mode==='history'&&req.body?.allowEarlier===true,mode==='planned'?req.body.planDay:undefined,mode==='planned'?reason:undefined));
   }catch(error){sendAssignmentError(res,error,'ייבוא השיבוצים נכשל; לא נשמר שינוי');}
 });
 

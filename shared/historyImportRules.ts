@@ -28,12 +28,12 @@ export function confirmationAction(existing: {actualStartAt?:Date|string;actualE
   return 'confirm';
 }
 
-export function importMissionsOnDay(templates:MissionRecord[],occurrences:MissionOccurrenceRecord[],day:string,today:string,allowEarlier:boolean):MissionRecord[] {
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||day>today)return []
+export function importMissionsOnDay(templates:MissionRecord[],occurrences:MissionOccurrenceRecord[],day:string,today:string,allowEarlier:boolean,planned=false):MissionRecord[] {
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||(!planned&&day>today))return []
   const snapshots=occurrences.filter(o=>o.day===day)
   const keys=new Set(snapshots.map(o=>o.missionId))
   const weekdays=[new Date(day+'T12:00').getDay() as Weekday]
-  const dated=templates.filter(m=>!keys.has(m.id)&&historicalDateAllowed(m,day,today,allowEarlier))
+  const dated=templates.filter(m=>!keys.has(m.id)&&(planned?scheduledDays(m,day,day).includes(day):historicalDateAllowed(m,day,today,allowEarlier)))
     .map(m=>({...m,startDate:day,endDate:day,weekdays}))
   return [...dated,...snapshots.filter(o=>!o.cancelled).map(o=>({...o,id:o.missionId,jobId:o.fairnessJobId,startDate:day,endDate:day,weekdays}))]
 }

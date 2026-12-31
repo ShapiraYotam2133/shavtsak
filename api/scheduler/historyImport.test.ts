@@ -40,3 +40,10 @@ test('a stored occurrence supersedes recurring templates including cancelled occ
   assert.equal(rows[0].plannedEndAt,snapshot.plannedEndAt);
   assert.equal(importMissionsOnDay([template],[{...snapshot,cancelled:true}],day,today,true).length,0);
 });
+
+test('planned catalog permits next calendar day but not historical template reuse',()=>{
+  const template={...job,id:'id',name:'Example',jobId:'category',weekdays:[0,1,2,3,4,5,6] as import('../../shared/systemTypes.tsx').Weekday[],minMembers:1,maxMembers:1,endHour:'12:00',minRank:'a',maxRank:'a',qualifications:[],requireBreak:false,preferLastPatrol:false};
+  assert.equal(importMissionsOnDay([template],[],'2026-12-31',today,false,true).length,1);
+  assert.equal(importMissionsOnDay([template],[],'2026-12-31',today,false,false).length,0);
+  assert.equal(importMissionsOnDay([template],[],'2026-12-14',today,true,true).length,0);
+});
