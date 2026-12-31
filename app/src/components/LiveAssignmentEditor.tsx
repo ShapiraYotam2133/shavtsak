@@ -1,25 +1,28 @@
 import {useState} from 'react'
 import type {DirectoryUser,MissionRecord,MissionOccurrenceRecord,ScheduleData,ScheduleSlot} from '@shared/systemTypes.tsx'
 import {request} from '../../services/api.ts'
+import {getSchedule} from '../../services/scheduleService.tsx'
+import type {ScheduleImportResult,ScheduleImportRow} from '@shared/scheduleImport.ts'
+import {manualMissionBounds,manualHistoryState,defaultManualAction} from '@shared/manualHistory.ts'
 import {PopupComponent} from './PopupComponent.tsx'
 import {SearchBar} from './SearchBar.tsx'
 
-type Action='add'|'finish'|'replace'|'cancel'|'lock'|'occurrence'
+type Action='history'|'add'|'finish'|'replace'|'cancel'|'lock'|'occurrence'
 type Props={mission:MissionRecord;day:string;occurrence?:MissionOccurrenceRecord;slots:ScheduleSlot[];people:DirectoryUser[];selectedId?:string;initialAction?:Action;onClose:()=>void;onSaved:(s:ScheduleData)=>void}
 const local=(d:Date)=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)
 const field='w-full rounded-lg border border-stone-300 bg-white p-2'
-function endFor(m:MissionRecord,day:string):Date{
-  const start=new Date(day+'T'+m.startHour),end=new Date(day+'T'+m.endHour)
-  if(end<=start)end.setDate(end.getDate()+1)
-  return end
-}
 export function LiveAssignmentEditor({mission,day,occurrence,slots,people,selectedId,initialAction,onClose,onSaved}:Props){
-  const [action,setAction]=useState<Action>(initialAction??'add')
+  const bounds=manualMissionBounds(mission,day,occurrence)
+  const [action,setAction]=useState<Action>(()=>defaultManualAction(initialAction??'add',bounds,Date.now()))
   const [id,setId]=useState(selectedId??slots[0]?.id??'')
   const [name,setName]=useState('')
   const [query,setQuery]=useState('')
-  const [at,setAt]=useState(()=>local(new Date(Math.max(Date.now(),new Date(day+'T'+mission.startHour).getTime()))))
-  const [end,setEnd]=useState(()=>local(occurrence?new Date(occurrence.plannedEndAt):endFor(mission,day)))
+  const [at,setAt]=useState(()=>local(new Date(Math.max(Date.now(),bounds.start))))
+  const [end,setEnd]=useState(()=>local(new Date(bounds.end)))
+  const [historyStart,setHistoryStart]=useState(()=>local(new Date(bounds.start)))
+  const [historyEnd,setHistoryEnd]=useState(()=>local(new Date(bounds.end)))
+  const [historyConfirmed,setHistoryConfirmed]=useState(false)
+  const [historyPreview,setHistoryPreview]=useState<{row:ScheduleImportRow;message:string}|null>(null)
   const [min,setMin]=useState(String(mission.minMembers))
   const [max,setMax]=useState(String(mission.maxMembers))
   const [reason,setReason]=useState('')
@@ -27,11 +30,30 @@ export function LiveAssignmentEditor({mission,day,occurrence,slots,people,select
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const slot=slots.find(s=>s.id===id)
-  const needsMember=action==='add'||action==='replace'
-  const needsSlot=action!=='add'&&action!=='occurrence'
+  const needsMember=action==='add'||action==='replace'||action==='history'
+  const needsSlot=action!=='add'&&action!=='occurrence'&&action!=='history'
+  const ended=bounds.end<=Date.now()
+  const historyState=manualHistoryState(bounds,Date.parse(historyStart),Date.parse(historyEnd),Date.now())
+  function resetHistory(){setHistoryPreview(null);setHistoryConfirmed(false);setError('')}
   const save=async()=>{
+    if(busy)return
     setBusy(true);setError('')
     try{
+      if(action==='history'){
+        const state=manualHistoryState(bounds,Date.parse(historyStart),Date.parse(historyEnd),Date.now())
+        if(!state)throw new Error('יש לבחור התחלה שכבר התרחשה וסיום מאוחר יותר, בתוך שעות המשימה')
+        const row:ScheduleImportRow={missionId:mission.id,day,memberId:name,startAt:new Date(historyStart).toISOString(),endAt:new Date(historyEnd).toISOString(),inProgress:state==='in_progress'}
+        const apply=Boolean(historyConfirmed&&historyPreview&&JSON.stringify(historyPreview.row)===JSON.stringify(row))
+        const result=await request<ScheduleImportResult>('/schedule/import',{method:'POST',body:JSON.stringify({rows:[row],apply,confirmed:apply})})
+        if(result.rows.length!==1||result.rows[0].action==='error')throw new Error(result.rows[0]?.message??'בדיקת השיבוץ נכשלה')
+        if(apply){
+          if(!result.saved)throw new Error('השיבוץ לא נשמר; יש לבדוק מחדש')
+          onSaved(await getSchedule())
+        }else{
+          setHistoryPreview({row,message:result.rows[0].message});setHistoryConfirmed(false)
+        }
+        return
+      }
       const effectiveAt=action==='lock'||action==='occurrence'?undefined:new Date(at).toISOString()
       const result=await request<ScheduleData>('/schedule/live',{method:'POST',body:JSON.stringify({
         action,id,missionId:mission.id,day,memberId:name,effectiveAt,
@@ -43,18 +65,27 @@ export function LiveAssignmentEditor({mission,day,occurrence,slots,people,select
     }catch(e){setError(e instanceof Error?e.message:'השינוי נכשל')}
     finally{setBusy(false)}
   }
-  return <PopupComponent title="ניהול בזמן אמת" onClose={()=>{if(!busy)onClose()}}>
+  return <PopupComponent title={action==='history'?'תיעוד שיבוץ עבר':'ניהול בזמן אמת'} onClose={()=>{if(!busy)onClose()}}>
     <form dir="rtl" className="flex flex-col gap-3" onSubmit={e=>{e.preventDefault();void save()}}>
       <p className="font-semibold">{mission.name} · {day}</p>
-      <label>פעולה<select className={field} value={action} onChange={e=>{setAction(e.target.value as Action);setError('');setAllow(false)}}>
-        <option value="add">שיבוץ ידני (נעול)</option><option value="finish">סיום בפועל</option><option value="replace">החלפה מזמן מסוים</option>
+      <label>פעולה<select className={field} disabled={busy} value={action} onChange={e=>{setAction(e.target.value as Action);resetHistory();setAllow(false)}}>
+        <option value="add" disabled={ended}>שיבוץ ידני (נעול)</option><option value="history" disabled={bounds.start>Date.now()}>תיעוד שיבוץ שבוצע בעבר</option><option value="finish">סיום בפועל</option><option value="replace">החלפה מזמן מסוים</option>
         <option value="cancel">ביטול שיבוץ עתידי</option><option value="lock">נעילה / ביטול נעילה</option><option value="occurrence">שינוי סיום או כמות במופע</option>
       </select></label>
       {needsSlot&&<label>שיבוץ<select className={field} required value={id} onChange={e=>setId(e.target.value)}><option value="">בחר שיבוץ</option>{slots.filter(s=>s.id&&!s.cancelled).map(s=><option key={s.id} value={s.id}>{s.memberName} · {s.startHour}–{s.endHour}{s.locked?' (נעול)':''}</option>)}</select></label>}
       {needsMember&&<><SearchBar value={query} onChange={setQuery} placeholder="חיפוש לפי שם"/>
-        <label>משתמש<select className={field} required value={name} onChange={e=>setName(e.target.value)}><option value="">בחר משתמש</option>{people.filter(p=>p.name===name||p.name.includes(query.trim())).map(p=><option key={p.name} value={p.name}>{p.name} · {p.rank}</option>)}</select></label>
+        <label>משתמש<select className={field} disabled={busy} required value={name} onChange={e=>{setName(e.target.value);resetHistory()}}><option value="">בחר משתמש</option>{people.filter(p=>p.name===name||p.name.includes(query.trim())).map(p=><option key={p.name} value={p.name}>{p.name} · {p.rank}</option>)}</select></label>
       </>}
       {['add','replace','finish'].includes(action)&&<label>זמן השינוי<input className={field} type="datetime-local" required value={at} onChange={e=>setAt(e.target.value)}/></label>}
+      {action==='history'&&<>
+        <p className="text-sm text-stone-600">תיעוד היסטורי מיועד לעבודה שבוצעה באמת, ולא לשיבוץ עתידי. שעות ברירת המחדל הן שעות המופע; ניתן לתעד גם חלק ממנו.</p>
+        <label>התחלה בפועל<input className={field} type="datetime-local" disabled={busy} required value={historyStart} onChange={e=>{setHistoryStart(e.target.value);resetHistory()}}/></label>
+        <label>סיום בפועל / מתוכנן<input className={field} type="datetime-local" disabled={busy} required value={historyEnd} onChange={e=>{setHistoryEnd(e.target.value);resetHistory()}}/></label>
+        {!historyState&&<p className="text-sm text-red-700">השעות חייבות להיות בתוך המופע, וההתחלה אינה יכולה להיות בעתיד.</p>}
+        {historyState==='in_progress'&&<p className="text-sm text-amber-800">השיבוץ עדיין בעיצומו: רק ההתחלה תתועד בפועל.</p>}
+        <p className="text-sm text-stone-600">השרת בודק חפיפה, קיבולת ותיעוד קיים. תיעוד עבר אינו אישור להתאמה או למנוחה לפי הכללים הנוכחיים.</p>
+        {historyPreview&&<><p role="status" className="rounded-lg bg-emerald-50 p-2 text-sm">{historyPreview.message}</p><label className="flex gap-2"><input type="checkbox" disabled={busy} checked={historyConfirmed} onChange={e=>setHistoryConfirmed(e.target.checked)}/>אני מאשר את שעות העבודה בפועל; אם העבודה עדיין בעיצומה, הסיום מתוכנן בלבד.</label></>}
+      </>}
       {action==='occurrence'&&<>
         <label>סיום חדש<input className={field} type="datetime-local" required value={end} onChange={e=>setEnd(e.target.value)}/></label>
         <label>מינימום משתתפים<input className={field} type="number" min="1" required value={min} onChange={e=>setMin(e.target.value)}/></label>
@@ -62,12 +93,12 @@ export function LiveAssignmentEditor({mission,day,occurrence,slots,people,select
         <p className="text-sm text-stone-600">הקטנת הכמות דורשת לסיים תחילה את השיבוצים העודפים. הארכה בודקת זמינות ומנוחה של המשובצים הקיימים.</p>
       </>}
       {action==='lock'&&<p>{slot?.locked?'הסר את סימון הנעילה':'שמור שיבוץ ידני נעול'}</p>}
-      {needsMember&&<><p className="text-sm text-stone-600">השרת יבדוק התאמה, חפיפות ומנוחה לפני שמירה. מנוחה מחייבת אינה ניתנת להחרגה.</p>
+      {needsMember&&action!=='history'&&<><p className="text-sm text-stone-600">השרת יבדוק התאמה, חפיפות ומנוחה לפני שמירה. מנוחה מחייבת אינה ניתנת להחרגה.</p>
         {error.includes('החרגה')&&<label className="flex gap-2"><input type="checkbox" checked={allow} onChange={e=>setAllow(e.target.checked)}/>אישור חריגה ממנוחה שאינה מחייבת</label>}
         {allow&&<label>נימוק חובה<textarea required className={field} value={reason} onChange={e=>setReason(e.target.value)}/></label>}
       </>}
       {error&&<p role="alert" className="text-red-700 text-sm">{error}</p>}
-      <button type="submit" disabled={busy||(needsMember&&!name)||(needsSlot&&!slot)||(allow&&!reason.trim())} className="rounded-xl bg-emerald-600 p-2 text-white disabled:opacity-50">{busy?'בודק ושומר...':'אישור ושמירה'}</button>
+      <button type="submit" disabled={busy||(needsMember&&!name)||(needsSlot&&!slot)||(allow&&!reason.trim())||(action==='add'&&ended)||(action==='history'&&(!historyState||Boolean(historyPreview&&!historyConfirmed)))} className="rounded-xl bg-emerald-600 p-2 text-white disabled:opacity-50">{busy?'בודק ושומר...':action==='history'?(historyPreview?'אישור תיעוד ושמירה':'בדיקת תיעוד עבר'):'אישור ושמירה'}</button>
     </form>
   </PopupComponent>
 }

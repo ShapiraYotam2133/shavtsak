@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Open a separate, previewed and explicitly confirmed historical recording flow from the manual assignment editor for ended occurrences, using existing import validation.
+
 - Keep command roles distinct in history imports, recognize grammatical and layout aliases, explain missing/date/clock/capacity conflicts, and allow explicit one-day command definitions copied from an existing command template without saving assignments.
 
 - Accept separate date, start-clock, end-clock, task and person columns for structured history imports, including Excel serial date/time values and overnight intervals; preserve the legacy four-column format.

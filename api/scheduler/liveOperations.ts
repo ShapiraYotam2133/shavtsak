@@ -135,6 +135,7 @@ export async function liveEdit(input:LiveInput){
       if(input.action==='add'){
         const o=await occurrenceFor(ctx,input.missionId,input.day,session);
         const planned=occurrenceSpan(o),at=Math.max(instant(input.effectiveAt),planned.start);
+        if(planned.end<=now)throw error('bad_time','המופע כבר הסתיים. לתיעוד עבודה שבוצעה יש לבחור תיעוד שיבוץ שבוצע בעבר.');
         if(at<now-60000||at>=planned.end)throw error('bad_time','יש לבחור תחילת שיבוץ בהווה או בעתיד בתוך המשימה');
         await createRow(ctx,o,input.memberId,{start:at,end:planned.end},session,input.overrideReason);
         return;
