@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Export only the selected operational day from the schedule arrows. Build the timetable from saved dated assignments rather than a fixed name/shift list, include overnight carry-over and one-off tasks, and add a complete dated assignment detail sheet.
+
 - Store editable user nicknames, resolve exact aliases during roster imports without guessing ambiguous matches, and let operators save an unresolved source name as an alias from the draft.
 - Define one-off missions directly from an import, with explicit capacity and requirements, precise dated clocks, and no reuse as a historical template on other dates.
 
@@ -91,6 +93,7 @@
 - Highlight full-length assignments whose configured minimum rest matches the assignment duration on both sides; keep other assignments and the horizon-based planning estimate under expandable details.
 - Include known-gap minimum, average and minimum-rest compliance counts per side. Do not treat unknown gaps as measurements or mix different rest requirements in one group.
 - Leave scheduling, eligibility and the optimization objective unchanged.
+
 
 
 

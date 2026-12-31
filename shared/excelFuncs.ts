@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx'
 import type { ScheduleSlot, FairnessTable } from './systemTypes.tsx'
+import { dailyScheduleExport, exportDateTime, type DailyScheduleExport, type ExportMerge } from './scheduleExport.ts'
 
 export type UserExcelRow = {
   name: string
@@ -22,78 +23,7 @@ function sheetDate(day: string): string {
   return `${date.padStart(2, '0')}.${month.padStart(2, '0')}.${year}`
 }
 
-function slotDay(slot: ScheduleSlot): string {
-  if (typeof slot.day === 'string') return slot.day.slice(0, 10)
-  const month = String(slot.day.getMonth() + 1).padStart(2, '0')
-  const date = String(slot.day.getDate()).padStart(2, '0')
-  return `${slot.day.getFullYear()}-${month}-${date}`
-}
-
-const TIME_BANDS = ['05:00-09:00', '09:00-13:00', '13:00-17:00', '17:00-21:00', '21:00-01:00', '01:00-05:00']
 const HEADER_FILLS = [3, 2, 4, 3, 3, 2, 4]
-const GUARD_ROWS: Record<string, number> = {
-  'בוקר': 0,
-  'צהריים': 1,
-  'אחה״צ': 2,
-  'אחה"צ': 2,
-  'ערב': 3,
-  'לילה': 4,
-  'לפנות בוקר': 5,
-}
-
-const clean = (value: string) => value.replace(/['׳]/g, '')
-
-function personName(slot: ScheduleSlot): string {
-  return slot.memberName || slot.memberId || ''
-}
-
-function sortedNames(slots: readonly ScheduleSlot[]): string[] {
-  return slots.map(personName).filter(Boolean).sort((left, right) => left.localeCompare(right, 'he'))
-}
-
-function hourRange(slots: readonly ScheduleSlot[]): string {
-  const slot = slots[0]
-  if (!slot) return ''
-  return `${slot.startHour} - ${slot.endHour}`
-}
-
-function named(slots: readonly ScheduleSlot[], name: string): ScheduleSlot[] {
-  const target = clean(name)
-  return slots.filter((slot) => clean(slot.jobName) === target)
-}
-
-function guardRow(jobName: string): number {
-  const period = jobName.split(' - ').slice(1).join(' - ')
-  return GUARD_ROWS[period] ?? 0
-}
-
-function patrolText(slots: readonly ScheduleSlot[], patrol: string, commander: string): string {
-  const crew = named(slots, patrol)
-  const leaders = named(slots, commander)
-  if (crew.length === 0 && leaders.length === 0) return ''
-  const lines = [hourRange(crew.length > 0 ? crew : leaders)]
-  const leaderNames = sortedNames(leaders)
-  if (leaderNames.length > 0) lines.push(`מפקד: ${leaderNames.join(', ')}`)
-  lines.push(...sortedNames(crew))
-  return lines.join('\n')
-}
-
-function readinessText(slots: readonly ScheduleSlot[], crewName: string, commanderName: string): string {
-  const crew = named(slots, crewName)
-  const leaders = named(slots, commanderName)
-  if (crew.length === 0 && leaders.length === 0) return ''
-  const lines = [hourRange(crew.length > 0 ? crew : leaders)]
-  const leaderNames = sortedNames(leaders)
-  if (leaderNames.length > 0) lines.push(`מפקד: ${leaderNames.join(', ')}`)
-  lines.push(...sortedNames(crew))
-  return lines.join('\n')
-}
-
-function dutyText(slots: readonly ScheduleSlot[], name: string): string {
-  const crew = named(slots, name)
-  if (crew.length === 0) return ''
-  return [hourRange(crew), ...sortedNames(crew)].join('\n')
-}
 
 function headerFill(day: string): number {
   const [year, month, date] = day.split('-').map(Number)
@@ -288,88 +218,48 @@ function stylesXml(): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="${fonts.length}">${fonts.join('')}</fonts><fills count="${fills.length}">${fills.join('')}</fills><borders count="${borders.length}">${borders.join('')}</borders><cellStyleXfs count="1"><xf fontId="0" fillId="0" borderId="0" xfId="0"/></cellStyleXfs><cellXfs count="${styles.length}">${styles.join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`
 }
 
-function headerStyle(fill: number, bold: boolean, name = false): number {
-  if (name) return fill === 2 ? 7 : fill === 4 ? 9 : 8
+function headerStyle(fill: number, bold: boolean): number {
   if (bold) return fill === 2 ? 4 : fill === 4 ? 6 : 5
   return fill === 2 ? 1 : fill === 4 ? 3 : 2
 }
 
-function officerLabelStyle(fill: number): number {
-  return fill === 2 ? 29 : fill === 4 ? 31 : 30
+type ExportSheet = {
+  name:string; day:string; rows:string[][]; merges:ExportMerge[]; widths:number[]; timetable:boolean
 }
 
-function officerNameStyle(fill: number): number {
-  return headerStyle(fill, false, true)
-}
-
-function tableStyle(row: number, col: number): number {
-  if (row === 3 && col === 0) return 35
-  if (row === 3) return 36
-  if (col === 0) return 37
-  return 38
-}
-
-function sheetXml(day: string, rows: string[][]): string {
-  const fill = headerFill(day)
-  const lines: string[] = []
-  const lastCol = 30
-  const lastRow = 40
-  for (let excelRow = 1; excelRow <= lastRow; excelRow += 1) {
-    const row = rows[excelRow - 1] ?? []
-    const height = excelRow === 1 ? 42.75 : excelRow === 2 || excelRow === 11 ? 19.5 : excelRow >= 3 && excelRow <= 9 ? 80 : 15
-    const cells: string[] = []
-    for (let col = 0; col <= lastCol; col += 1) {
-      const value = row[col] ?? ''
-      const black = col >= 9 || excelRow >= 12
-      let style = 0
-      if (black) style = 10
-      else if (excelRow === 1) {
-        if (col === 4 || col === 7 || col === 8) style = 10
-        else if (col === 5) style = officerLabelStyle(fill)
-        else if (col === 6) style = officerNameStyle(fill)
-        else if (col === 1 || col === 3) style = headerStyle(fill, true)
-        else style = headerStyle(fill, false)
-      } else if (excelRow === 2 || excelRow === 10) style = 10
-      else if (excelRow === 11) style = col <= 1 ? 26 : 10
-      else if (excelRow >= 3 && excelRow <= 9) style = tableStyle(excelRow, col)
-      const rich = Boolean(value) && excelRow >= 4 && excelRow <= 9 && col >= 3
-      const text = value ? (rich ? richText(value) : `<is><t xml:space="preserve">${xmlText(value)}</t></is>`) : ''
-      cells.push(`<c r="${columnLetter(col)}${excelRow}" s="${style}"${value ? ' t="inlineStr"' : ''}>${text}</c>`)
+function sheetXml(sheet:ExportSheet):string {
+  const {day,rows,merges,widths,timetable}=sheet
+  const fill=headerFill(day)
+  const total=Math.max(4,...rows.map(row=>row.length))
+  const width=(col:number)=>widths[col]??23
+  const heights:number[]=rows.map((_,i)=>i===0?42:i===1?34:i===2?40:i===rows.length-1?24:35)
+  for(let r=3;r<rows.length-1;r++){
+    for(let c=0;c<total;c++){
+      const value=rows[r][c]??''
+      if(!value)continue
+      const merged=merges.find(m=>m.first===r-3&&m.column===c)
+      const rowsUsed=merged?merged.last-merged.first+1:1
+      const lines=value.split('\n').reduce((sum,line)=>sum+Math.max(1,Math.ceil(line.length/Math.max(10,width(c)-3))),0)
+      const needed=Math.min(409,Math.max(35,Math.ceil((lines*20+8)/rowsUsed)))
+      for(let n=0;n<rowsUsed;n++)heights[r+n]=Math.max(heights[r+n],needed)
     }
-    lines.push(`<row r="${excelRow}" ht="${height}" customHeight="1">${cells.join('')}</row>`)
   }
-
-  const merges = [
-    'D4:D5', 'D6:D7', 'D8:D9',
-    'E4:E9', 'F4:F5', 'F6:F7', 'F8:F9',
-    'G4:G9', 'H4:H9', 'I4:I9',
-  ]
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"/></sheetViews><sheetFormatPr customHeight="1" defaultColWidth="11.22" defaultRowHeight="15"/><cols><col customWidth="1" min="1" max="1" width="16.78"/><col customWidth="1" min="2" max="9" width="20.78"/></cols><sheetData>${lines.join('')}</sheetData><mergeCells count="${merges.length}">${merges.map((ref) => `<mergeCell ref="${ref}"/>`).join('')}</mergeCells></worksheet>`
-}
-
-export function assignmentsWorkbookBytes(slots: readonly ScheduleSlot[]): Uint8Array {
-  const made = slots.filter((slot) => Boolean(slot.memberId || slot.memberName))
-  const byDay = new Map<string, ScheduleSlot[]>()
-  for (const slot of made) {
-    const day = slotDay(slot)
-    const list = byDay.get(day) ?? []
-    list.push(slot)
-    byDay.set(day, list)
-  }
-  const createdAt = createdStamp()
-  const days = [...byDay.keys()].sort()
-  const sheets = days.length === 0
-    ? [{ name: 'שיבוצים', rows: dayRows(new Date().toISOString().slice(0, 10), [], createdAt), day: new Date().toISOString().slice(0, 10) }]
-    : days.map((day) => ({ name: sheetDate(day), rows: dayRows(day, byDay.get(day) ?? [], createdAt), day }))
-  const files = [
-    { name: '[Content_Types].xml', text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, index) => `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>` },
-    { name: '_rels/.rels', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
-    { name: 'xl/workbook.xml', text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((sheet, index) => `<sheet name="${xmlText(sheet.name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`).join('')}</sheets></workbook>` },
-    { name: 'xl/_rels/workbook.xml.rels', text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${sheets.map((_, index) => `<Relationship Id="rId${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`).join('')}</Relationships>` },
-    { name: 'xl/styles.xml', text: stylesXml() },
-    ...sheets.map((sheet, index) => ({ name: `xl/worksheets/sheet${index + 1}.xml`, text: sheetXml(sheet.day, sheet.rows) })),
-  ]
-  return zipStore(files)
+  const lines=rows.map((row,i)=>{
+    const excelRow=i+1
+    const cellCount=i===0||i===1||i===rows.length-1?row.length:rows[2].length
+    const cells=Array.from({length:cellCount},(_,col)=>{
+      const value=row[col]??''
+      const style=i===0?headerStyle(fill,col===1||col===3):i===1||i===rows.length-1?26:i===2?(col===0?35:36):timetable&&col===0?37:38
+      const rich=Boolean(value)&&timetable&&i>=3&&i<rows.length-1&&col>0
+      const content=value?(rich?richText(value):`<is><t xml:space="preserve">${xmlText(value)}</t></is>`):''
+      return `<c r="${columnLetter(col)}${excelRow}" s="${style}"${value?' t="inlineStr"':''}>${content}</c>`
+    })
+    return `<row r="${excelRow}" ht="${heights[i]}" customHeight="1">${cells.join('')}</row>`
+  })
+  const refs=merges.map(m=>`${columnLetter(m.column)}${m.first+4}:${columnLetter(m.column)}${m.last+4}`)
+  const cols=Array.from({length:total},(_,i)=>`<col min="${i+1}" max="${i+1}" width="${width(i)}" customWidth="1"/>`).join('')
+  const mergeXml=refs.length?`<mergeCells count="${refs.length}">${refs.map(ref=>`<mergeCell ref="${ref}"/>`).join('')}</mergeCells>`:''
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="3" topLeftCell="A4" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${cols}</cols><sheetData>${lines.join('')}</sheetData>${mergeXml}</worksheet>`
 }
 
 function createdStamp(now = new Date()): string {
@@ -377,52 +267,54 @@ function createdStamp(now = new Date()): string {
   return `${pad(now.getDate())}.${pad(now.getMonth() + 1)}.${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}`
 }
 
-function dayRows(day: string, slots: readonly ScheduleSlot[], createdAt: string): string[][] {
-  const COLUMN_TITLES = ['ש"ג', 'תפוז', 'סיור', 'כרמל א', 'כרמל ב', 'מטבח', 'תורן רס"פ', 'נהג סוואנה']
-
-  const rows: string[][] = [
-    ['יום:', hebrewWeekday(day), 'תאריך:', sheetDate(day), '', 'קצין מוצב:', sortedNames(named(slots, 'קצין מוצב')).join(', '), ''],
-    ['', '', '', '', '', '', '', ''],
-    ['', ...COLUMN_TITLES],
-    ...TIME_BANDS.map((label) => [label, '', '', '', '', '', '', '']),
-    ['', '', '', '', '', '', '', ''],
-    ['זמן יצירה:', createdAt, '', '', '', '', '', ''],
+function exportSheets(data:DailyScheduleExport):ExportSheet[]{
+  const {day,columns,bands,merges,assignments}=data
+  const title=['יום:',hebrewWeekday(day),'תאריך:',sheetDate(day)]
+  const scope=['05:00–05:00 למחרת','שיבוצים שמורים',String(assignments.length)]
+  const footer=['זמן יצירה:',createdStamp()]
+  return [
+    {name:sheetDate(day),day,timetable:true,widths:[19,...columns.map(()=>24)],merges,rows:[
+      title,scope,['שעה',...(columns.length?columns:['אין שיבוצים שמורים'])],
+      ...bands.map(band=>[band.label,...band.cells]),footer
+    ]},
+    {name:'פירוט שיבוצים',day,timetable:false,widths:[28,28,26,26],merges:[],rows:[
+      title,scope,['משימה','משובץ','התחלה','סיום'],
+      ...assignments.map(a=>[a.task,a.person,exportDateTime(a.start),exportDateTime(a.end)]),footer
+    ]}
   ]
-  for (const slot of slots) {
-    if (slot.jobName.startsWith('ש״ג') || slot.jobName.startsWith('ש"ג')) {
-      const row = 3 + guardRow(slot.jobName)
-      rows[row][1] = [rows[row][1], personName(slot)].filter(Boolean).join('\n')
-    } else if (slot.jobName.startsWith('תפוז')) {
-      const row = 3 + guardRow(slot.jobName)
-      rows[row][2] = [rows[row][2], personName(slot)].filter(Boolean).join('\n')
-    }
-  }
-  rows[3][3] = patrolText(slots, 'סיור - בוקר', 'מפקד סיור - בוקר')
-  rows[5][3] = patrolText(slots, 'סיור - צהריים', 'מפקד סיור - צהריים')
-  rows[7][3] = patrolText(slots, 'סיור - לילה', 'מפקד סיור - לילה')
-  rows[3][4] = readinessText(slots, 'כרמל א', 'מפקד כרמל א')
-  rows[3][5] = readinessText(slots, "כרמל ב' - בוקר", "מפקד כרמל ב' - בוקר")
-  rows[5][5] = readinessText(slots, "כרמל ב' - צהריים", "מפקד כרמל ב' - צהריים")
-  rows[7][5] = readinessText(slots, "כרמל ב' - לילה", "מפקד כרמל ב' - לילה")
-  rows[3][6] = dutyText(slots, 'מטבח')
-  rows[3][7] = dutyText(slots, 'תורנות רספ')
-  rows[3][8] = dutyText(slots, 'נהג סוואנה')
-  return rows
 }
 
-// Download assignments in the daily שיבוצים layout. Past days stay in the workbook.
-export function exportAssignmentsExcel(slots: readonly ScheduleSlot[]): void {
-  const bytes = assignmentsWorkbookBytes(slots)
-  const copy = new Uint8Array(bytes)
-  const blob = new Blob([copy], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = 'שיבוצים.xlsx'
+function buildAssignmentsWorkbook(data:DailyScheduleExport):Uint8Array {
+  const sheets=exportSheets(data)
+  const files = [
+    { name: '[Content_Types].xml', text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, index) => `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>` },
+    { name: '_rels/.rels', text: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+    { name: 'xl/workbook.xml', text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((sheet, index) => `<sheet name="${xmlText(sheet.name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`).join('')}</sheets></workbook>` },
+    { name: 'xl/_rels/workbook.xml.rels', text: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${sheets.map((_, index) => `<Relationship Id="rId${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`).join('')}</Relationships>` },
+    { name: 'xl/styles.xml', text: stylesXml() },
+    ...sheets.map((sheet, index) => ({ name: `xl/worksheets/sheet${index + 1}.xml`, text: sheetXml(sheet) })),
+  ]
+  return zipStore(files)
+}
+
+// Export just the operational day selected in the schedule arrows.
+export function assignmentsWorkbookBytes(slots:readonly ScheduleSlot[],day:string):Uint8Array {
+  return buildAssignmentsWorkbook(dailyScheduleExport(slots,day))
+}
+
+export function exportAssignmentsExcel(slots:readonly ScheduleSlot[],day:string):number {
+  const data=dailyScheduleExport(slots,day)
+  const bytes=buildAssignmentsWorkbook(data)
+  const blob=new Blob([new Uint8Array(bytes)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+  const url=URL.createObjectURL(blob)
+  const link=document.createElement('a')
+  link.href=url
+  link.download='שיבוצים_'+day+'.xlsx'
   document.body.appendChild(link)
   link.click()
   link.remove()
   URL.revokeObjectURL(url)
+  return data.assignments.length
 }
 
 // Read the first sheet of an Excel file as rows.
@@ -554,3 +446,4 @@ export function exportFairnessExcel(
   }
   XLSX.writeFile(book, 'טבלת צדק.xlsx')
 }
+

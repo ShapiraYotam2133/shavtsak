@@ -668,15 +668,17 @@ export function Assignments() {
   const startExport = () => {
     if (exportLock.current || pending) return
     exportLock.current = true
+    const exportDay=selectedDay
     setNotice(null)
     setDeleteStep(0)
     setExportPhase('downloading')
     void (async () => {
       try {
         const schedule = await getSchedule()
-        exportAssignmentsExcel(schedule?.slots ?? [])
+        const count=exportAssignmentsExcel(schedule?.slots ?? [],exportDay)
         setSlots((schedule?.slots ?? []).filter(slot=>!slot.cancelled))
-      setOccurrences(schedule?.occurrences ?? [])
+        setOccurrences(schedule?.occurrences ?? [])
+        setNotice({text:count?`יוצאו ${count} שיבוצים ל־${shortDate(exportDay)}`:`לא נמצאו שיבוצים שמורים ל־${shortDate(exportDay)}`,tone:'ok'})
         setExportPhase('done')
         if (exportTimer.current !== null) window.clearTimeout(exportTimer.current)
         exportTimer.current = window.setTimeout(() => {
@@ -755,7 +757,7 @@ export function Assignments() {
     },
     {
       key: 'export',
-      label: exportPhase === 'downloading' ? 'מוריד' : exportPhase === 'done' ? 'בוצע' : 'ייצוא',
+      label: exportPhase === 'downloading' ? 'מוריד' : exportPhase === 'done' ? 'בוצע' : 'ייצוא '+shortDate(selectedDay),
       icon: exportPhase === 'done' ? faCheck : exportPhase === 'downloading' ? faDownload : faFileExport,
       tone: 'primary',
       disabled: busy,
@@ -820,7 +822,7 @@ export function Assignments() {
       {notice && <p className={`m-0 mb-2 px-2 text-center text-[11px] font-medium ${notice.tone === 'error' ? 'text-red-700' : 'text-emerald-800'}`}>{notice.text}</p>}
     </>
   )
-  useBarActions(slots ? actions : [], barNotice, `${deleteStep}-${exportPhase}-${pending}-${editor ?? ''}-${expandedKey ?? ''}-${notice?.text ?? ''}`)
+  useBarActions(slots ? actions : [], barNotice, `${selectedDay}-${deleteStep}-${exportPhase}-${pending}-${editor ?? ''}-${expandedKey ?? ''}-${notice?.text ?? ''}`)
   if (!slots) {
     return <div className="flex min-h-0 flex-1 items-center justify-center"><Loader /></div>
   }
@@ -1210,6 +1212,7 @@ export function Assignments() {
     </div>
   )
 }
+
 
 
 
