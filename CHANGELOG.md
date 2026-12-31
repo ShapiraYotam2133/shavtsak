@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the daily export at six four-hour bands, omit redundant guard clocks and overnight dates, label the readiness handover, and stack miscellaneous occurrences independently in the extra-duties column. Preserve full dated records in the detail sheet.
+
 - Export only the selected operational day from the schedule arrows. Build the timetable from saved dated assignments rather than a fixed name/shift list, include overnight carry-over and one-off tasks, and add a complete dated assignment detail sheet.
 
 - Store editable user nicknames, resolve exact aliases during roster imports without guessing ambiguous matches, and let operators save an unresolved source name as an alias from the draft.

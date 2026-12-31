@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx'
 import type { ScheduleSlot, FairnessTable } from './systemTypes.tsx'
-import { dailyScheduleExport, exportDateTime, type DailyScheduleExport, type ExportMerge } from './scheduleExport.ts'
+import { dailyScheduleExport, dailyTimetable, exportDateTime, type DailyScheduleExport, type ExportMerge } from './scheduleExport.ts'
 
 export type UserExcelRow = {
   name: string
@@ -46,15 +46,19 @@ function columnLetter(index: number): string {
   return label
 }
 
-function richRun(text: string, underline: boolean): string {
-  return `<r><rPr>${underline ? '<u/>' : ''}<sz val="14"/><color theme="1"/><rFont val="Calibri"/></rPr><t xml:space="preserve">${xmlText(text)}</t></r>`
+function richRun(text: string, underline: boolean, heading=false): string {
+  return `<r><rPr>${underline ? '<u/>' : ''}${heading?'<b/>':''}<sz val="${heading?12:14}"/><color theme="1"/><rFont val="Calibri"/></rPr><t xml:space="preserve">${xmlText(text)}</t></r>`
 }
 
-function richText(value: string): string {
+function richText(value: string, extra=false): string {
   const lines = value.split('\n')
   const runs: string[] = []
   lines.forEach((line, index) => {
     if (index > 0) runs.push(richRun('\n', false))
+    if ((extra&&index===0)||line==='מאתמול'||line==='להיום') {
+      runs.push(richRun(line,false,true))
+      return
+    }
     if (index === 0 && /\d/.test(line)) {
       runs.push(richRun(line, true))
       return
@@ -244,6 +248,18 @@ function sheetXml(sheet:ExportSheet):string {
       for(let n=0;n<rowsUsed;n++)heights[r+n]=Math.max(heights[r+n],needed)
     }
   }
+  if(timetable){
+    // Equal visual height for each of the six time bands, even if the extra
+    // column needs internal subdivisions. Keep enough height for cell text.
+    const starts=rows.flatMap((row,i)=>i>=3&&i<rows.length-1&&row[0]?[i]:[])
+    const ranges=starts.map((first,i)=>({first,end:starts[i+1]??rows.length-1}))
+    const total=(first:number,end:number)=>heights.slice(first,end).reduce((sum,h)=>sum+h,0)
+    const target=Math.max(80,...ranges.map(r=>total(r.first,r.end)))
+    for(const {first,end} of ranges){
+      const extra=(target-total(first,end))/(end-first)
+      for(let i=first;i<end;i++)heights[i]=Math.min(409,heights[i]+extra)
+    }
+  }
   const lines=rows.map((row,i)=>{
     const excelRow=i+1
     const cellCount=i===0||i===1||i===rows.length-1?row.length:rows[2].length
@@ -251,7 +267,7 @@ function sheetXml(sheet:ExportSheet):string {
       const value=row[col]??''
       const style=i===0?headerStyle(fill,col===1||col===3):i===1||i===rows.length-1?26:i===2?(col===0?35:36):timetable&&col===0?37:38
       const rich=Boolean(value)&&timetable&&i>=3&&i<rows.length-1&&col>0
-      const content=value?(rich?richText(value):`<is><t xml:space="preserve">${xmlText(value)}</t></is>`):''
+      const content=value?(rich?richText(value,col===rows[2].length-1):`<is><t xml:space="preserve">${xmlText(value)}</t></is>`):''
       return `<c r="${columnLetter(col)}${excelRow}" s="${style}"${value?' t="inlineStr"':''}>${content}</c>`
     })
     return `<row r="${excelRow}" ht="${heights[i]}" customHeight="1">${cells.join('')}</row>`
@@ -268,14 +284,14 @@ function createdStamp(now = new Date()): string {
 }
 
 function exportSheets(data:DailyScheduleExport):ExportSheet[]{
-  const {day,columns,bands,merges,assignments}=data
+  const {day,assignments}=data
+  const table=dailyTimetable(data)
   const title=['יום:',hebrewWeekday(day),'תאריך:',sheetDate(day)]
   const scope=['05:00–05:00 למחרת','שיבוצים שמורים',String(assignments.length)]
   const footer=['זמן יצירה:',createdStamp()]
   return [
-    {name:sheetDate(day),day,timetable:true,widths:[19,...columns.map(()=>24)],merges,rows:[
-      title,scope,['שעה',...(columns.length?columns:['אין שיבוצים שמורים'])],
-      ...bands.map(band=>[band.label,...band.cells]),footer
+    {name:sheetDate(day),day,timetable:true,widths:[19,22,22,26,26,26,30],merges:table.merges,rows:[
+      title,scope,table.columns,...table.rows,footer
     ]},
     {name:'פירוט שיבוצים',day,timetable:false,widths:[28,28,26,26],merges:[],rows:[
       title,scope,['משימה','משובץ','התחלה','סיום'],
