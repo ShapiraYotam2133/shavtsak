@@ -13,17 +13,19 @@ export type AnalysisTask=Span&{
 }
 export type AnalysisFlag={kind:'overlap'|'rest-deficit'|'advisory'|'short-gap'|'repeat'|'unknown';message:string}
 export type DayAnalysis={day:string;hours:number;unassignedHours:number;restCompatibleHours:number;tasks:number}
+export type TaskBreakdown={name:string;count:number;hours:number;restCompatible:boolean}
 export type PersonAnalysis={
   name:string;rank:string|null;assignedHours:number;unassignedHours:number;
   restCompatibleHours:number;planningRestHours:number;occurrenceCount:number;
   minGapHours:number|null;longestUnassignedHours:number;tasks:AnalysisTask[];
+  workHours:number;effectiveRestHours:number;restPeriods:Span[];byTask:TaskBreakdown[];
   days:DayAnalysis[];flags:AnalysisFlag[];invalidRows:number;unknownPolicies:number
 }
 export type TwoDayAnalysis={
   firstDay:string;secondDay:string;start:number;end:number;durationHours:number;
   people:PersonAnalysis[];assignedPeople:number;directoryWithoutWork:number;
   dayCounts:number[];invalidRows:number;unknownPolicies:number;
-  averages:{assigned:number;unassigned:number;restCompatible:number;planningRest:number;tasks:number}|null
+  averages:{assigned:number;unassigned:number;restCompatible:number;planningRest:number;work:number;effectiveRest:number;tasks:number}|null
 }
 const dayKey=(d:Date)=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')
 function shiftDay(day:string,offset:number){const d=new Date(day+'T12:00');d.setDate(d.getDate()+offset);return dayKey(d)}
@@ -34,6 +36,11 @@ function operationalDay(ms:number){
 }
 function validPolicy(p:ScheduleSlot['restPolicy']):Policy|undefined {
   return p&&[p.beforeHours,p.afterHours].every(v=>Number.isFinite(v)&&v>=0&&v<=72)?p:undefined
+}
+// Administrative report convention, independent of today's rest requirements.
+function countsAsEffectiveRest(name:string):boolean {
+  const key=normalizeTaskName(name)
+  return key==='כרמל ב'||key==='מפקד כרמל ב'
 }
 const overlap=(a:Span,b:Span)=>a.start<b.end&&b.start<a.end
 function union(spans:readonly Span[],window:Span):Span[]{
@@ -56,7 +63,11 @@ function totals(tasks:readonly AnalysisTask[],window:Span){
   let cursor=window.start,longest=0
   for(const s of occupied){longest=Math.max(longest,s.start-cursor);cursor=s.end}
   longest=Math.max(longest,window.end-cursor)
-  return {assigned,unassigned,restCompatible,planningRest:unassigned+restCompatible,longest:longest/HOUR}
+  const restPeriods:Span[]=[]
+  cursor=window.start
+  for(const s of active){if(s.start>cursor)restPeriods.push({start:cursor,end:s.start});cursor=s.end}
+  if(cursor<window.end)restPeriods.push({start:cursor,end:window.end})
+  return {assigned,unassigned,restCompatible,planningRest:unassigned+restCompatible,longest:longest/HOUR,work:activeHours,effectiveRest:duration-activeHours,restPeriods}
 }
 
 function personFlags(tasks:AnalysisTask[],firstDay:string,secondDay:string):{flags:AnalysisFlag[];minGapHours:number|null}{
@@ -145,7 +156,7 @@ export function analyzeTwoDays(slots:readonly ScheduleSlot[],roster:readonly Pic
       name:slot.jobName||'משימה ללא שם',occurrence,category:slot.fairnessJobId||normalizeTaskName(slot.jobName??''),
       occurrenceStart:Number.isFinite(snapshotStart)?snapshotStart:span.start,
       withinHours:(Math.min(span.end,window.end)-Math.max(span.start,window.start))/HOUR,
-      policy,restCompatible:policy?.beforeHours===0&&policy.afterHours===0,
+      policy,restCompatible:countsAsEffectiveRest(slot.jobName??''),
       confirmed:Boolean(slot.actualStartAt&&slot.actualEndAt),freeBeforeHours:null})
   }
   const rows:PersonAnalysis[]=[...people.entries()].map(([name,person])=>{
@@ -153,16 +164,26 @@ export function analyzeTwoDays(slots:readonly ScheduleSlot[],roster:readonly Pic
     const totals48=totals(tasks,window),{flags,minGapHours}=personFlags(tasks,firstDay,selectedDay)
     const unknownPolicies=tasks.filter(t=>!t.policy).length
     if(person.invalid)flags.push({kind:'unknown',message:person.invalid+' שיבוצים ללא טווח שעות תקין לא נכללו בחישוב'})
-    if(unknownPolicies)flags.push({kind:'unknown',message:unknownPolicies+' שיבוצים ללא מדיניות מנוחה שמורה; לא נספרו כמשימות שמקנות מנוחה'})
+    if(unknownPolicies)flags.push({kind:'unknown',message:unknownPolicies+' שיבוצים ללא מדיניות מנוחה שמורה; לא ניתן לבדוק את מלוא דרישות המנוחה'})
     const days=[first,second].map((span,i)=>{
       const t=totals(tasks,span)
       return {day:i===0?firstDay:selectedDay,hours:t.assigned,unassignedHours:t.unassigned,restCompatibleHours:t.restCompatible,
         tasks:new Set(tasks.filter(task=>overlap(task,span)).map(task=>task.occurrence)).size}
     })
+    const grouped=new Map<string,AnalysisTask[]>()
+    for(const task of tasks){
+      const key=normalizeTaskName(task.name)
+      const group=grouped.get(key)??[]
+      group.push(task);grouped.set(key,group)
+    }
+    const byTask=[...grouped.values()].map(group=>({
+      name:group[0].name,count:new Set(group.map(t=>t.occurrence)).size,
+      hours:hours(union(group,window)),restCompatible:group[0].restCompatible
+    })).sort((a,b)=>b.hours-a.hours||a.name.localeCompare(b.name,'he'))
     return {name,rank:person.rank,assignedHours:totals48.assigned,unassignedHours:totals48.unassigned,
       restCompatibleHours:totals48.restCompatible,planningRestHours:totals48.planningRest,
       occurrenceCount:new Set(tasks.map(t=>t.occurrence)).size,minGapHours,longestUnassignedHours:totals48.longest,
-      tasks,days,flags,invalidRows:person.invalid,unknownPolicies}
+      tasks,days,flags,invalidRows:person.invalid,unknownPolicies,workHours:totals48.work,effectiveRestHours:totals48.effectiveRest,restPeriods:totals48.restPeriods,byTask}
   })
   rows.sort((a,b)=>b.flags.length-a.flags.length||b.assignedHours-a.assignedHours||a.name.localeCompare(b.name,'he'))
   const assigned=rows.filter(row=>row.tasks.length),mean=(f:(p:PersonAnalysis)=>number)=>assigned.reduce((total,p)=>total+f(p),0)/assigned.length
@@ -170,5 +191,5 @@ export function analyzeTwoDays(slots:readonly ScheduleSlot[],roster:readonly Pic
     directoryWithoutWork:rows.filter(p=>!p.tasks.length&&!p.invalidRows).length,
     dayCounts:[0,1].map(i=>rows.reduce((total,p)=>total+p.days[i].tasks,0)),
     invalidRows:rows.reduce((n,p)=>n+p.invalidRows,0),unknownPolicies:rows.reduce((n,p)=>n+p.unknownPolicies,0),
-    averages:assigned.length?{assigned:mean(p=>p.assignedHours),unassigned:mean(p=>p.unassignedHours),restCompatible:mean(p=>p.restCompatibleHours),planningRest:mean(p=>p.planningRestHours),tasks:mean(p=>p.occurrenceCount)}:null}
+    averages:assigned.length?{assigned:mean(p=>p.assignedHours),unassigned:mean(p=>p.unassignedHours),restCompatible:mean(p=>p.restCompatibleHours),planningRest:mean(p=>p.planningRestHours),work:mean(p=>p.workHours),effectiveRest:mean(p=>p.effectiveRestHours),tasks:mean(p=>p.occurrenceCount)}:null}
 }

@@ -29,18 +29,25 @@ test('two selected operational days clip carryover, ignore cancelled/outside row
   assert.equal(data.averages?.assigned,12)
   assert.equal(data.averages?.unassigned,36)
 })
-test('work time counts union of intervals, and zero/zero duties occupy time while also counting toward planning rest',()=>{
+test('work time counts union of intervals; Carmel B and its commander count as effective rest',()=>{
   const data=analyzeTwoDays([
     slot('A','Active A','2026-01-01T05:00','2026-01-01T09:00',{restPolicy:policy(4,4)}),
-    slot('A','Compatible','2026-01-01T09:00','2026-01-01T13:00',{restPolicy:policy(0,0)}),
+    slot('A','כרמל ב׳','2026-01-01T09:00','2026-01-01T13:00',{restPolicy:policy(0,0)}),
     slot('A','Active B','2026-01-01T13:00','2026-01-01T17:00',{restPolicy:policy(4,4)}),
-    slot('A','Overlapping','2026-01-01T15:00','2026-01-01T19:00',{restPolicy:policy(0,0)})
+    slot('A','מפקדת כרמל ב׳','2026-01-01T15:00','2026-01-01T19:00',{restPolicy:policy(0,0)})
   ],[],[],selected)
   const a=data.people[0]
   assert.equal(a.assignedHours,14)
   assert.equal(a.unassignedHours,34)
   assert.equal(a.restCompatibleHours,6)
   assert.equal(a.planningRestHours,40)
+  assert.equal(a.workHours,8)
+  assert.equal(a.effectiveRestHours,40)
+  assert.equal(a.occurrenceCount,4)
+  assert.equal(a.byTask.filter(t=>t.restCompatible).length,2)
+  assert.deepEqual(a.restPeriods.map(r=>(r.end-r.start)/3600000),[4,36])
+  assert.equal(data.averages?.work,8)
+  assert.equal(data.averages?.effectiveRest,40)
   assert.equal(a.minGapHours,4)
   assert.ok(a.flags.some(f=>f.kind==='short-gap'&&f.message.includes('4–4–4')))
   assert.ok(a.flags.some(f=>f.kind==='overlap'))
@@ -84,4 +91,21 @@ test('missing policy and invalid times are explicitly unknown, not rest-compatib
   assert.equal(a.people[0].restCompatibleHours,0)
   assert.equal(a.people[0].planningRestHours,44)
   assert.equal(a.people[0].flags.filter(f=>f.kind==='unknown').length,2)
+})
+
+test('ordinary zero-rest duties count as work; named Carmel B counts as rest even without a saved policy',()=>{
+  const data=analyzeTwoDays([
+    slot('A','מטבח','2026-01-01T05:00','2026-01-01T09:00',{restPolicy:policy(0,0)}),
+    slot('A','כרמל ב\'','2026-01-01T09:00','2026-01-01T13:00',{restPolicy:undefined,occurrenceKey:'b1'}),
+    slot('A','כרמל ב׳','2026-01-01T13:00','2026-01-01T17:00',{restPolicy:undefined,occurrenceKey:'b1'}),
+    slot('A','כרמל א׳','2026-01-01T17:00','2026-01-02T01:00',{restPolicy:policy(0,0)})
+  ],[],[],selected)
+  const a=data.people[0]
+  assert.equal(a.workHours,12)
+  assert.equal(a.effectiveRestHours,36)
+  assert.equal(a.workHours+a.effectiveRestHours,data.durationHours)
+  assert.equal(a.occurrenceCount,3)
+  assert.deepEqual(a.byTask.find(t=>t.restCompatible),{name:"כרמל ב'",count:1,hours:8,restCompatible:true})
+  assert.deepEqual(a.restPeriods.map(r=>(r.end-r.start)/3600000),[8,28])
+  assert.equal(a.days[0].hours-a.days[0].restCompatibleHours,12)
 })
