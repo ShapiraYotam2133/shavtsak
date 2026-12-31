@@ -55,6 +55,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   const [mode,setMode]=useState<ImportMode>(()=>defaultImportMode(day,Date.now()))
   const planned=mode==='planned'
   const [advisoryReason,setAdvisoryReason]=useState('')
+  const [acceptOverlap,setAcceptOverlap]=useState(false)
   const [historicalRanges,setHistoricalRanges]=useState<Record<string,DraftInterval>>({})
   const occurrenceKeyFor=(row:Draft)=>JSON.stringify([row.missionId,row.day])
   const [allowEarlier,setAllowEarlier]=useState(false)
@@ -311,7 +312,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
         const historical=!planned?historicalRanges[occurrenceKeyFor(r)]:undefined
         return {missionId:r.missionId,day:r.day,memberId:r.memberId,startAt:new Date(start).toISOString(),endAt:new Date(end).toISOString(),inProgress:!planned&&state==='in_progress',...(historical?{historicalOccurrence:{startAt:new Date(historical.start).toISOString(),endAt:new Date(historical.end).toISOString()}}:{})}
       })
-      const result=await request<ScheduleImportResult>('/schedule/import',{method:'POST',body:JSON.stringify({rows:data,apply,confirmed:checked,allowEarlier,mode,planDay:planned?date:undefined,advisoryReason:planned?advisoryReason:undefined})})
+      const result=await request<ScheduleImportResult>('/schedule/import',{method:'POST',body:JSON.stringify({rows:data,apply,confirmed:checked,allowEarlier,mode,planDay:planned?date:undefined,advisoryReason,acceptOverlap})})
       setResultIndices(indexes);setPreview(result)
       if(!apply){setValidatedData(data);setChecked(false)}
       else if(!result.saved)setChecked(false)
@@ -327,7 +328,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       <label>סוג ייבוא<select className={field} disabled={busy} value={mode} onChange={ev=>changeMode(ev.target.value as ImportMode)}><option value="history">תיעוד שיבוצים שבוצעו</option><option value="planned">קליטת שיבוץ מתוכנן ונעול</option></select></label>
       <label>תאריך השיבוץ <input className={field} type="date" max={planned?undefined:today} value={date} onChange={e=>{setDate(e.target.value);setMode(defaultImportMode(e.target.value,Date.now()));setPreview(null);setChecked(false)}} disabled={busy||rows.length>0}/></label>
       {!planned&&<label className="flex gap-2 text-sm"><input type="checkbox" checked={allowEarlier} disabled={busy} onChange={e=>{const enabled=e.target.checked;setAllowEarlier(enabled);setRows(old=>old.map(r=>{if(r.missionId&&choices(r.day,enabled).some(m=>m.id===r.missionId))return r;const matched=resolve(r,enabled);return {...r,missionId:matched.missionId,day:matched.day,roleLabel:matched.roleLabel}}));setApprovedCells([]);setPreview(null);setChecked(false)}}/> שימוש בתבניות הקיימות גם לתאריכים שלפני הגדרתן (יש לוודא שהן מתאימות לעבודה שבוצעה)</label>}
-      <p className="text-xs text-stone-600">הטבלה היומית מתחילה ב־05:00 ומסתיימת ב־05:00 למחרת. {planned?'כל השיבוצים יישמרו כתכנון נעול, ללא אימות נוכחות, כולל משימות אחרי חצות. חריגות מכללי השיבוץ האוטומטי יוצגו כאזהרות; סתירות מבניות כמו חפיפה וקיבולת עדיין דורשות תיקון.':'משימה שכבר החלה אך טרם הסתיימה תירשם עם התחלה בפועל וסיום מתוכנן; אין אישור עבודה עתידית.'}</p>
+      <p className="text-xs text-stone-600">הטבלה היומית מתחילה ב־05:00 ומסתיימת ב־05:00 למחרת. {planned?'כל השיבוצים יישמרו כתכנון נעול, ללא אימות נוכחות, כולל משימות אחרי חצות. חריגות מכללי השיבוץ האוטומטי יוצגו כאזהרות; אפשר לאשר חפיפות במפורש לפני בדיקה; שגיאות קיבולת ונתונים לא תקינים דורשות תיקון.':'משימה שכבר החלה אך טרם הסתיימה תירשם עם התחלה בפועל וסיום מתוכנן; אין אישור עבודה עתידית.'}</p>
       <button className="self-start rounded-lg border border-emerald-700 p-2 text-emerald-800" disabled={busy||rows.length>0} onClick={loadDefined}>פתיחת טבלה מהמשימות המוגדרות לתאריך</button>
       <input className={field} type="file" accept="image/*,.xlsx,.xls,.csv" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void fileInput(f);e.target.value=''}}/>
       <details><summary>הדבקת טבלה / פורמט Excel</summary><p className="text-xs">עמודות: תאריך, שעת התחלה, שעת סיום, משימה, שם. התאריך הוא יום ההתחלה בפועל (YYYY-MM-DD); שעת סיום מוקדמת או זהה מציינת את היום הבא. הפורמט הקודם עם תאריכים ושעות מלאים עדיין נתמך.</p><textarea className={field} rows={3} value={paste} onChange={e=>setPaste(e.target.value)} disabled={busy}/><button className={btn} disabled={busy} onClick={()=>{try{parseTable(paste.split(/\r?\n/).map(r=>r.split('\t')))}catch(e){setMessage(String(e))}}}>קליטת טבלה</button></details>
@@ -387,13 +388,14 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       <datalist id="import-people">{people.map(p=><option key={p.name} value={p.name} label={(p.aliases??[]).join(", ")}/>)}</datalist>
       <button className="self-start rounded-lg border p-2" disabled={busy||rows.length>=400} onClick={()=>{setRows(old=>[...old,{task:'',person:'',start:date+'T08:00',end:date+'T12:00',day:date,missionId:'',memberId:''}]);setPreview(null);setChecked(false);setView('list')}}>+ שורה</button>
       {preview&&<div className="rounded-lg bg-emerald-50 p-2 text-sm">
-        {!!preview.rows.some(r=>r.warning)&&<div className="rounded border border-amber-400 bg-amber-50 p-2 text-amber-900"><p className="font-semibold">אזהרות תכנון — לא חוסמות ייבוא של שיבוץ שהוכן מראש</p><ul className="list-disc pr-5">{preview.rows.filter(r=>r.warning).map(r=><li key={r.index}>{rows[resultIndices[r.index]]?.memberId} · {rows[resultIndices[r.index]]?.roleLabel||rows[resultIndices[r.index]]?.task}: {r.warning}</li>)}</ul></div>}
+        {!!preview.rows.some(r=>r.warning)&&<div className="rounded border border-amber-400 bg-amber-50 p-2 text-amber-900"><p className="font-semibold">אזהרות ייבוא — יש לסקור לפני שמירה</p><ul className="list-disc pr-5">{preview.rows.filter(r=>r.warning).map(r=><li key={r.index}>{rows[resultIndices[r.index]]?.memberId} · {rows[resultIndices[r.index]]?.roleLabel||rows[resultIndices[r.index]]?.task}: {r.warning}</li>)}</ul></div>}
         <p>חדש: {preview.rows.filter(r=>r.action==='create').length} · {planned?'נעילת קיים':'אימות קיים'}: {preview.rows.filter(r=>r.action==='confirm').length} · {planned?'כבר נעול':'כבר מתועד'}: {preview.rows.filter(r=>r.action==='duplicate').length} · שגיאות: {preview.rows.filter(r=>r.action==='error').length}</p>
         {validatedData.some(r=>r.inProgress)&&<p>מתוכם {validatedData.filter(r=>r.inProgress).length} בעיצומם — שעת הסיום אינה מסומנת כעבודה שבוצעה.</p>}
       </div>}
       </div>
       <div className="shrink-0 flex flex-col gap-2 border-t border-emerald-200 bg-white pt-2">
-      {planned&&<label className="text-xs">הערה לתיעוד חריגה בתכנון החיצוני (לא חובה)<input className={field} disabled={busy} value={advisoryReason} maxLength={500} onChange={ev=>{setAdvisoryReason(ev.target.value);setPreview(null);setChecked(false)}}/></label>}
+      <label className="flex gap-2 text-sm text-amber-900"><input type="checkbox" checked={acceptOverlap} disabled={busy} onChange={e=>{setAcceptOverlap(e.target.checked);setPreview(null);setChecked(false)}}/> אישור חריג: ייבוא שיבוצים חופפים כפי שנקבעו מחוץ למערכת (החפיפות יתועדו כאזהרות)</label>
+      {(planned||acceptOverlap)&&<label className="text-xs">הערה לתיעוד חריגה (לא חובה)<input className={field} disabled={busy} value={advisoryReason} maxLength={500} onChange={ev=>{setAdvisoryReason(ev.target.value);setPreview(null);setChecked(false)}}/></label>}
       <label className="flex gap-2 text-xs"><input type="checkbox" disabled={busy||!preview||reviewIndices.size>0||preview.rows.some(r=>r.action==='error')} checked={checked} onChange={e=>setChecked(e.target.checked)}/> {planned?'אישרתי שזהו שיבוץ שהוכן מראש, סקרתי את האזהרות, ויש לשמור אותו נעול ללא אימות עבודה בפועל.':'אישרתי את השעות שבוצעו בפועל. בשיבוצים בעיצומם אישרתי את ההתחלה בלבד ואת שעת הסיום המתוכננת.'}</label>
       <div className="flex gap-2"><button className={btn} disabled={busy||!rows.some(active)} onClick={()=>void submit(false)}>בדיקת ייבוא</button><button className={btn} disabled={busy||!checked||!preview||reviewIndices.size>0||preview.rows.some(r=>r.action==='error')} onClick={()=>void submit(true)}>אישור ושמירת כל השיבוצים</button></div>
       </div>

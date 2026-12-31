@@ -410,14 +410,14 @@ router.post('/import', async (req: Request,res:Response)=>{
     if(mode==='planned'&&typeof req.body?.planDay!=='string')return sendError(res,400,'invalid_day','יש לבחור יום תכנון');
     if(apply&&req.body?.confirmed!==true)return sendError(res,400,'confirmation_required',mode==='planned'?'יש לאשר שמירת התכנון הנעול':'יש לאשר שהעבודה בוצעה בפועל');
     const reason=typeof req.body?.advisoryReason==='string'?req.body.advisoryReason.trim().slice(0,500):undefined;
-    res.json(await importCompletedAssignments(req.body?.rows,apply,(mode==='history'||mode==='manualSplit')&&req.body?.allowEarlier===true,mode==='planned'?req.body.planDay:undefined,mode==='planned'?reason:undefined,mode==='manualSplit'));
+    res.json(await importCompletedAssignments(req.body?.rows,apply,(mode==='history'||mode==='manualSplit')&&req.body?.allowEarlier===true,mode==='planned'?req.body.planDay:undefined,mode!=='manualSplit'?reason:undefined,mode==='manualSplit',req.body?.acceptOverlap===true));
   }catch(error){sendAssignmentError(res,error,'ייבוא השיבוצים נכשל; לא נשמר שינוי');}
 });
 
 // All live edits are atomic and return the updated schedule.
 router.post('/live', async (req: Request,res:Response)=>{
   try {
-    if(!req.body || !['add','finish','cancel','replace','lock','occurrence'].includes(req.body.action))
+    if(!req.body || !['add','guest','finish','cancel','replace','lock','occurrence'].includes(req.body.action))
       return sendError(res,400,'invalid','פעולה לא מוכרת');
     await liveEdit(req.body);
     res.json(await readSchedule());

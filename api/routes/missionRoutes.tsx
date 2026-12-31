@@ -1,7 +1,8 @@
 import { Router, type Response } from 'express';
 import mongoose from 'mongoose';
 import { expandDailyShifts } from '../../shared/shiftSeries.ts';
-import { stopMissionSeries } from '../scheduler/liveOperations.ts';
+import { lockNewMissionMembers, stopMissionSeries } from '../scheduler/liveOperations.ts';
+import { AssignmentEditError } from '../scheduler/assigmentManager.ts';
 import { Assignments } from '../db/assignments.ts';
 import { MissionOccurrences, freezeMissionAssignments } from '../db/missionOccurrences.ts';
 import { Jobs } from '../db/jobs.ts';
@@ -112,7 +113,7 @@ router.post('/categories', async (req,res) => {
   }catch(error){sendError(res,500,'category_failed','יצירת התפקיד נכשלה');}
 });
 
-async function missionInput(body:unknown, previous?:MissionLean):Promise<Mission>{
+async function missionInput(body:unknown, previous?:MissionLean,session?:mongoose.ClientSession):Promise<Mission>{
   if(!body||typeof body!=='object')throw new TypeError('invalid mission');
   const input:Record<string,unknown>={...(body as Record<string,unknown>),...(previous?.oneOff?{oneOff:true}:{})};
   const name=typeof input.name==='string'?input.name.trim():'';
@@ -123,7 +124,7 @@ async function missionInput(body:unknown, previous?:MissionLean):Promise<Mission
   const supplied=typeof input.jobId==='string'&&input.jobId.trim()?input.jobId.trim():undefined;
   let jobId=supplied??(previous?.name===draft.name?previous.jobId:undefined);
   if(!jobId){
-    const category=await Jobs.findOneAndUpdate({name:draft.name},{$setOnInsert:{name:draft.name,weight:1}},{upsert:true,returnDocument:'after'});
+    const category=await Jobs.findOneAndUpdate({name:draft.name},{$setOnInsert:{name:draft.name,weight:1}},{upsert:true,returnDocument:'after',session});
     if(!category)throw new Error('category failed');
     jobId=String(category._id);
   }
@@ -157,23 +158,40 @@ router.post('/series', async (req,res) => {
 });
 
 // A new one-off definition must not bypass an existing occurrence, even one that was cancelled.
-async function oneOffConflict(mission:Mission):Promise<boolean>{
+async function oneOffConflict(mission:Mission,session?:mongoose.ClientSession):Promise<boolean>{
   const span=clockRange(mission.startDate,mission.startHour,mission.endHour);
   if(!span)throw new TypeError('Invalid one-off interval');
   const nearby=[-1,0,1].map(offset=>{const day=new Date(mission.startDate+'T12:00');day.setDate(day.getDate()+offset);return dateToDayKey(day);});
   const key=normalizeTaskName(mission.name);
   const intersects=(range:{start:number,end:number}|null)=>Boolean(range&&range.start<span.end&&span.start<range.end);
-  const occurrences=await MissionOccurrences.find({day:{$in:nearby}}).lean();
+  const occurrences=await MissionOccurrences.find({day:{$in:nearby}}).session(session??null).lean();
   const snapshots=new Set(occurrences.map(o=>o.missionId+'|'+o.day));
   if(occurrences.some(o=>normalizeTaskName(o.name)===key&&intersects({start:new Date(o.plannedStartAt).getTime(),end:new Date(o.plannedEndAt).getTime()})))return true;
-  const templates=await Missions.find().lean();
+  const templates=await Missions.find().session(session??null).lean();
   return templates.some(m=>normalizeTaskName(m.name)===key&&nearby.some(day=>
     !snapshots.has(String(m._id)+'|'+day)&&scheduledDays(m,day,day).includes(day)&&intersects(clockRange(day,m.startHour,m.endHour))));
 }
 
 // Create a mission.
 router.post('/', async (req, res) => {
+  let session:mongoose.ClientSession|undefined;
   try {
+    if(req.body?.lockedMembers!==undefined){
+      if(req.body?.oneOff!==true||!Array.isArray(req.body.lockedMembers))return sendError(res,400,'invalid','נעילה מראש מותרת במופע חד-פעמי בלבד');
+      session=await mongoose.startSession();
+      const result=await session.withTransaction(async()=>{
+        const mission=await missionInput(req.body,undefined,session);
+        const ranks=await MilitaryRanks.find().session(session!).lean();
+        const min=ranks.find(r=>r.name===mission.minRank)?.rank_id,max=ranks.find(r=>r.name===mission.maxRank)?.rank_id;
+        if(min===undefined||max===undefined||min>max||!await Jobs.exists({_id:mission.jobId}).session(session!))
+          throw new AssignmentEditError(400,'invalid','יש לבחור קטגוריה וטווח דרגות תקינים');
+        if(await oneOffConflict(mission,session))throw new AssignmentEditError(409,'duplicate_one_off','כבר קיימת משימה או מופע חופף בשם זה');
+        const [created]=await Missions.create([mission.toDocument()],{session});
+        await lockNewMissionMembers(String(created._id),mission.startDate,req.body.lockedMembers,session!);
+        return mission.toJSON(created._id);
+      });
+      return res.status(201).json(result);
+    }
     // Validate the mission
     const mission = await missionInput(req.body);
     if (await rejectMission(res, mission)) return;
@@ -183,9 +201,10 @@ router.post('/', async (req, res) => {
     const created = await Missions.create(mission.toDocument());
     res.status(201).json(mission.toJSON(created._id));
   } catch (error) {
+    if(error instanceof AssignmentEditError)return sendError(res,error.status,error.code,error.message);
     console.error(error);
     sendError(res, 500, 'mission_failed', 'יצירת המשימה נכשלה');
-  }
+  }finally{await session?.endSession();}
 });
 
 // Update a mission by id.

@@ -15,6 +15,7 @@ import { Loader } from './Loader.tsx'
 import { PopupComponent } from './PopupComponent.tsx'
 import { TimeSwipe } from './TimeSwipe.tsx'
 import { LiveAssignmentEditor } from './LiveAssignmentEditor.tsx'
+import { DailyOneOffEditor } from './DailyOneOffEditor.tsx'
 import { ScheduleImportEditor } from './ScheduleImportEditor.tsx'
 import { SearchBar } from './SearchBar.tsx'
 
@@ -367,7 +368,7 @@ export function Assignments() {
   const [windowOffset, setWindowOffset] = useState(1)
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null)
-  const [editor, setEditor] = useState<'insert' | 'change' | 'delete' | 'available' | 'live' | 'liveSelect' | 'import' | null>(null)
+  const [editor, setEditor] = useState<'insert' | 'change' | 'delete' | 'available' | 'live' | 'liveSelect' | 'import' | 'oneOff' | null>(null)
   const [liveAction,setLiveAction]=useState<'add'|'replace'|'cancel'>('add')
   const [pickedJob, setPickedJob] = useState('')
   const [pickedUsers, setPickedUsers] = useState<string[]>([])
@@ -946,6 +947,7 @@ export function Assignments() {
 
       <aside dir="rtl" className="flex w-[36%] min-w-32 max-w-72 shrink-0 flex-col gap-0.5 overflow-y-auto overscroll-contain border-l border-stone-200 pl-2">
         <p className={`m-0 text-xs font-semibold ${selectedDay === todayKey ? 'text-emerald-700' : 'text-stone-400'}`}>{dayLabel(selectedDay, todayKey)} · {shortDate(selectedDay)}</p>
+        <button type="button" className="my-1 rounded-lg border border-emerald-600 px-1 py-2 text-xs font-medium text-emerald-800 disabled:opacity-40" disabled={busy} onClick={()=>setEditor('oneOff')}>＋ מופע חד-פעמי</button>
         {dayMissions.length === 0 ? (
           <p className="m-0 text-xs text-stone-400">אין משימות</p>
         ) : dayMissions.map((mission) => {
@@ -1015,10 +1017,11 @@ export function Assignments() {
         })}
       </aside>
 
+      {editor === 'oneOff' && <DailyOneOffEditor day={selectedDay} people={people} onClose={closeEditor} onSaved={(mission,schedule)=>{setJobs(old=>[...old.filter(m=>m.id!==mission.id),mission]);applySchedule(schedule);setNotice({text:'המופע החד-פעמי נשמר',tone:'ok'})}}/>}
       {editor === 'import' && <ScheduleImportEditor people={people} missions={templates} occurrences={occurrences} day={selectedDay} onClose={closeEditor} onPersonUpdated={person=>setPeople(old=>old.map(p=>p.name===person.name?person:p))} onMissionCreated={mission=>setJobs(old=>[...old.filter(m=>m.id!==mission.id),mission])} onSaved={s=>{applySchedule(s);setNotice({text:'שיבוצים יובאו בהצלחה',tone:'ok'})}}/>}
       {editor === 'liveSelect' && (
         <PopupComponent title="בחירת משימה" onClose={closeEditor}>
-          <div className="flex flex-col gap-2">{dayMissions.map(mission=>(
+          <div className="flex flex-col gap-2"><button className="rounded-xl border border-emerald-600 p-2 text-emerald-800" onClick={()=>setEditor('oneOff')}>＋ מופע חד-פעמי</button>{dayMissions.map(mission=>(
             <button key={barKeyFor(mission,selectedDay)} className="rounded-xl border p-2" onClick={()=>{setExpandedKey(barKeyFor(mission,selectedDay));setEditor('live')}}>{mission.name} · {mission.startHour}–{mission.endHour}</button>
           ))}{dayMissions.length===0&&<p>אין משימות ביום זה. ניתן ליצור משימה בניהול משימות.</p>}</div>
         </PopupComponent>

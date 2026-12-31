@@ -45,3 +45,8 @@ export function inferFuturePlanDay(selectedDay:string,rows:readonly {start:numbe
 export function isPreparedRosterWarning(code:string):boolean{
   return code==='not_eligible'||code==='rest_required'||code==='rest_advisory';
 }
+
+// Overlap is only accepted for an explicitly reviewed external import, never a manual split.
+export function allowImportedOverlap(requested:boolean,manualSplit:boolean):boolean {
+  return requested===true&&!manualSplit;
+}

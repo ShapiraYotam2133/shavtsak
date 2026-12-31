@@ -115,6 +115,7 @@ export type StoredJob = {
 
 export type StoredUser = {
   name: string
+  aliases?: string[]
   rank: string | null
   qualifications?: string[]
   status?: string

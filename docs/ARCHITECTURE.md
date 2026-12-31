@@ -288,3 +288,23 @@ hidden by default on the mission screen and cannot be reopened by editing.
 
 
 
+
+
+### External overlaps and one-day additions
+
+A reviewed external import can opt into overlap acceptance independently of the optional
+note. Preview and commit use the same flag; overlapping rows retain the warning as an
+override reason, including the conflicting assignment's recorded interval. Unknown
+people, invalid intervals, capacity errors and incompatible historical records still
+block the import. The ordinary live editor, split operation and scheduler retain their
+normal overlap and rest checks.
+
+The daily schedule can create a one-off definition with optional locked members. The
+mission, category, materialized occurrence and initial assignments are saved in a single
+transaction; qualification, presence, overlap and rest checks apply to selected directory
+members. Remaining required seats go through ordinary scheduling. An explicitly confirmed
+temporary helper on a not-yet-ended occurrence is stored as a locked planned assignment
+by name without creating a directory entry. This helper contributes to occurrence
+coverage but is not an automatic candidate; when needed only the occurrence maximum,
+not its required minimum, increases. The operator confirms eligibility and presence for
+the unregistered helper manually. None of these planned records certifies actual work.

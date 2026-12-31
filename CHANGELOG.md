@@ -1,3 +1,9 @@
+## 2026-12-31 — Explicit import overlap and one-day additions
+
+- Reviewed external history and planned roster imports can explicitly accept overlapping assignments, with warnings and a stored reason. Structural validation and ordinary scheduling rules remain unchanged.
+- Add a temporary helper directly to an occurrence without creating a user. The manual locked assignment counts toward coverage; if needed, only the occurrence maximum is expanded.
+- Create a dated one-off mission directly on the schedule, with optional locked participants and remaining open seats. Mission, category, occurrence and initial locks are transactionally saved together.
+
 # Changelog
 
 ## Unreleased

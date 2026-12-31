@@ -5,8 +5,9 @@ import { Missions } from '../db/missions.ts';
 import { Users } from '../db/users.ts';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
 import { rankLevels, dateToDayKey } from '../globals.ts';
-import { activePlanWindow, withinPlanWindow, plannedAssignmentFlags, validHistoricalOccurrenceRange, isPreparedRosterWarning } from '../../shared/plannedImportRules.ts';
+import { activePlanWindow, withinPlanWindow, plannedAssignmentFlags, validHistoricalOccurrenceRange, isPreparedRosterWarning, allowImportedOverlap } from '../../shared/plannedImportRules.ts';
 import { confirmationAction, historicalDateAllowed, workState } from '../../shared/historyImportRules.ts';
+import { normalizeImportText } from '../../shared/importMatching.ts';
 import { RANKS, scheduledDays } from '../../shared/systemTypes.tsx';
 import { AssignmentEditError } from './assigmentManager.ts';
 import { createOccurrence, occurrenceKey, resolveStoredJob, storedJobForOccurrence, type MissionOccurrence } from './missionOccurrence.ts';
@@ -21,6 +22,7 @@ type Row = AssignmentDocument & { _id: mongoose.Types.ObjectId };
 type Context = { rows:Row[]; jobs:StoredJob[]; occurrences:MissionOccurrence[]; users:StoredUser[]; ranks:Map<string,number> };
 type LiveInput =
   | { action:'add'; missionId:string; day:string; memberId:string; effectiveAt:string; overrideReason?:string }
+  | { action:'guest'; missionId:string; day:string; memberId:string; startAt:string; endAt:string; confirmed:boolean }
   | { action:'finish'|'cancel'; id:string; effectiveAt:string }
   | { action:'replace'; id:string; memberId:string; effectiveAt:string; overrideReason?:string }
   | { action:'lock'; id:string; locked:boolean }
@@ -97,11 +99,14 @@ function baseTimeline(o:MissionOccurrence):AssignmentTimeline {
   return {occurrenceKey:o._id,missionName:o.name,fairnessJobId:o.fairnessJobId,startHour:o.startHour,endHour:o.endHour,
     startAt:o.plannedStartAt,endAt:o.plannedEndAt,requireBreak:o.requireBreak,...restRules(o)};
 }
-function checkCapacity(ctx:Context,o:MissionOccurrence,span:TimeRange,exclude?:string){
+function occupiedCapacity(ctx:Context,o:MissionOccurrence,span:TimeRange,exclude?:string){
   const ranges=ctx.rows.filter(row=>!row.cancelled&&row.jobId===o.missionId&&rowDay(row)===o.day&&String(row._id)!==exclude)
     .flatMap(row=>{const r=timelineRange(rowTimeline(row,ctx));return r&&overlap(r,span)?[r]:[];});
   const points=[span.start,...ranges.map(r=>Math.max(r.start,span.start)).filter(t=>t<span.end)];
-  const peak=Math.max(...points.map(t=>ranges.filter(r=>r.start<=t&&t<r.end).length));
+  return Math.max(...points.map(t=>ranges.filter(r=>r.start<=t&&t<r.end).length));
+}
+function checkCapacity(ctx:Context,o:MissionOccurrence,span:TimeRange,exclude?:string){
+  const peak=occupiedCapacity(ctx,o,span,exclude);
   if(peak>=o.maxMembers)throw error('mission_full',`אין מקום פנוי במשימה ${o.name}: ${peak} שיבוצים חופפים מתוך ${o.maxMembers} מקומות. יש לבדוק את המשימה או את השיבוצים הקיימים.`);
 }
 async function createRow(ctx:Context,o:MissionOccurrence,memberId:string,span:TimeRange,session:ClientSession,reason?:string,exclude?:string){
@@ -110,6 +115,17 @@ async function createRow(ctx:Context,o:MissionOccurrence,memberId:string,span:Ti
   const timeline=segmentTimeline(baseTimeline(o),span.start,span.end);
   await Assignments.create([{memberId,jobId:o.missionId,day:o.day,timeline,segmentKey:timeline.startAt.toISOString(),
     done:false,locked:true,timestamp:new Date(),overrideReason}],{session});
+}
+// Called within the mission-create transaction so a failed anchor cannot leave a partial plan.
+export async function lockNewMissionMembers(missionId:string,day:string,input:unknown,session:ClientSession){
+  const ctx=await load(session),o=await occurrenceFor(ctx,missionId,day,session),span=occurrenceSpan(o);
+  if(span.start<Date.now()||!Array.isArray(input)||input.length>o.minMembers||
+    input.some(n=>typeof n!=='string'||!n.trim())||new Set(input).size!==input.length)
+    throw error('invalid','יש לבחור משתתפים שונים למופע עתידי במסגרת הכמות הנדרשת');
+  for(const name of input){
+    await createRow(ctx,o,name,span,session);
+    ctx.rows=await Assignments.find().session(session).lean<Row[]>();
+  }
 }
 async function endRow(row:Row,timeline:AssignmentTimeline,at:number,now:number,session:ClientSession){
   const span=timelineRange(timeline)!;
@@ -132,6 +148,31 @@ export async function liveEdit(input:LiveInput){
         if(typeof input.locked!=='boolean')throw error('invalid','בחירה לא תקינה');
         const row=existing(ctx,input.id);
         await Assignments.updateOne({_id:row._id},{$set:{locked:input.locked}},{session});
+        return;
+      }
+      if(input.action==='guest'){
+        if(input.confirmed!==true||typeof input.memberId!=='string')throw error('invalid','יש לאשר ידנית את התאמת האדם החד-פעמי');
+        const name=input.memberId.trim().replace(/\s+/g,' '),key=normalizeImportText(name);
+        if(!key||name.length>100||ctx.users.some(u=>[u.name,...(u.aliases??[])].some(n=>normalizeImportText(n)===key)))
+          throw error('invalid','יש להזין שם מלא שאינו משויך למשתמש קיים; למשתמש קיים יש לבחור שיבוץ רגיל');
+        const o=await occurrenceFor(ctx,input.missionId,input.day,session),bounds=occurrenceSpan(o);
+        const span={start:instant(input.startAt),end:instant(input.endAt)};
+        if(span.start<bounds.start||span.end>bounds.end||span.start>=span.end||span.end<=now)
+          throw error('bad_time','יש לבחור טווח תקין בתוך מופע שטרם הסתיים');
+        for(const r of ctx.rows.filter(r=>!r.cancelled&&normalizeImportText(r.memberId)===key)){
+          const range=timelineRange(rowTimeline(r,ctx));
+          if(r.jobId===o.missionId&&rowDay(r)===o.day&&range?.start===span.start&&range?.end===span.end)return;
+          if(range&&overlap(range,span))throw error('overlap','האדם החד-פעמי כבר משובץ בטווח הזה');
+        }
+        const peak=occupiedCapacity(ctx,o,span);
+        // A helper may be in addition to the normal staffing. Do not increase the required count.
+        if(peak>=o.maxMembers){
+          if(peak>=400)throw error('mission_full','לא ניתן להוסיף משתתף נוסף');
+          await MissionOccurrences.updateOne({_id:o._id},{$set:{maxMembers:peak+1}},{session});
+        }
+        const timeline=segmentTimeline(baseTimeline(o),span.start,span.end);
+        await Assignments.create([{memberId:name,jobId:o.missionId,day:o.day,timeline,segmentKey:timeline.startAt.toISOString(),
+          done:false,locked:true,timestamp:new Date(),overrideReason:'משתתף חד-פעמי — התאמה ונוכחות אושרו ידנית'}],{session});
         return;
       }
       if(input.action==='add'){
@@ -200,7 +241,7 @@ export async function liveEdit(input:LiveInput){
 }
 
 // Import verified historical work or an explicitly designated prepared roster.
-export async function importCompletedAssignments(input: unknown, apply: boolean, allowEarlier = false, planDay?:string, advisoryReason?:string, manualSplit=false) {
+export async function importCompletedAssignments(input: unknown, apply: boolean, allowEarlier = false, planDay?:string, advisoryReason?:string, manualSplit=false, acceptOverlap=false) {
   if(!Array.isArray(input)||input.length<1||input.length>400)throw error('invalid','יש לבחור 1–400 שיבוצים');
   if(manualSplit){
     if(input.length!==2||!input[0]||!input[1]||input[0].memberId===input[1].memberId||
@@ -211,6 +252,7 @@ export async function importCompletedAssignments(input: unknown, apply: boolean,
   try {
     return await session.withTransaction(async()=>{
       const ctx=await load(session),now=Date.now(),today=dateToDayKey(new Date(now));
+      const overlapApproved=allowImportedOverlap(acceptOverlap,manualSplit);
       const preparedMode=planDay!==undefined,planWindow=preparedMode?activePlanWindow(planDay!,now):null;
       if(preparedMode&&!planWindow)throw error('bad_time','יש לבחור יום תכנון שטרם הסתיים');
       const results: import('../../shared/scheduleImport.ts').ImportRowResult[]=[];
@@ -280,30 +322,33 @@ export async function importCompletedAssignments(input: unknown, apply: boolean,
             exact.done=completed;exact.locked=true;
             confirms.push(exact);results.push({index,action:'confirm',message:completed?'אימות שיבוץ שהסתיים':'אימות התחלת עבודה בלבד'});continue;
           }
+          if(existingRows.some(r=>r.jobId===o!.missionId&&rowDay(r)===o!.day&&timelineRange(rowTimeline(r,ctx))?.start===start))throw error('history_protected','קיים שיבוץ לאותה משימה עם שעת התחלה זהה וסיום שונה');
           const conflicts=existingRows.flatMap(r=>{
             const detail=describeAssignmentOverlap(rowTimeline(r,ctx),span);
             return detail?[`חפיפה עם ${creates.includes(r)?'שורה נוספת בייבוא':'שיבוץ קיים'}: ${detail}`]:[];
           });
-          if(conflicts.length)throw error('overlap',conflicts.join('; '));
+          if(conflicts.length&&!overlapApproved)throw error('overlap',conflicts.join('; '));
+          const overlapWarning=conflicts.join('; ');
           checkCapacity(ctx,o,span);
           const timeline=segmentTimeline(baseTimeline(o),start,end);
           const row:Row={_id:new mongoose.Types.ObjectId(),memberId:item.memberId,jobId:o.missionId,day:o.day,timeline,segmentKey:timeline.startAt.toISOString(),timestamp:new Date(),...(isPlan?plannedAssignmentFlags():{done:completed,locked:true,actualStartAt:new Date(start),...(completed?{actualEndAt:new Date(end)}:{})})};
           if(!ctx.occurrences.some(x=>x._id===key)){ctx.occurrences.push(o);pending.push(o);}
+          if(overlapWarning)row.overrideReason=['ייבוא חפיפה באישור מפורש',overlapWarning,advisoryReason].filter(Boolean).join(' — ');
           creates.push(row);ctx.rows.push(row);
           if(isPlan&&start>now)plannedChecks.push({index,row,occurrence:o,span});
-          results.push({index,action:'create',message:isPlan?'שיבוץ מתוכנן ונעול — ללא אימות עבודה בפועל':completed?'שיבוץ עבר חדש':'שיבוץ בעיצומו — סיום מתוכנן בלבד'});
+          results.push({index,action:'create',...(overlapWarning?{warning:overlapWarning}:{}),message:isPlan?'שיבוץ מתוכנן ונעול — ללא אימות עבודה בפועל':completed?'שיבוץ עבר חדש':'שיבוץ בעיצומו — סיום מתוכנן בלבד'});
         }catch(e){results.push({index,action:'error',message:e instanceof AssignmentEditError?e.message:'נתונים לא תקינים'});}
       }
       // Check new future work against the complete staged roster, regardless of input order.
       for(const {index,row,occurrence,span} of plannedChecks){
         try{
           const reason=validate(ctx,storedJobForOccurrence(occurrence),occurrence.day,row.memberId,span,advisoryReason,String(row._id));
-          if(reason)row.overrideReason=reason;
+          if(reason)row.overrideReason=[row.overrideReason,reason].filter(Boolean).join(' — ');
         }catch(e){
-          if(!manualSplit&&e instanceof AssignmentEditError&&isPreparedRosterWarning(e.code)){
-            results[index]={...results[index],warning:e.message};
+          if(!manualSplit&&e instanceof AssignmentEditError&&(isPreparedRosterWarning(e.code)||(overlapApproved&&e.code==='overlap'))){
+            results[index]={...results[index],warning:results[index].warning??e.message};
             // Persist the fact that the external roster was accepted despite this warning.
-            row.overrideReason=['ייבוא תכנון חיצוני מאושר',e.message,advisoryReason].filter(Boolean).join(' — ');
+            row.overrideReason=row.overrideReason??['ייבוא תכנון חיצוני מאושר',e.message,advisoryReason].filter(Boolean).join(' — ');
           }else results[index]={index,action:'error',message:e instanceof AssignmentEditError?e.message:'בדיקת התאמה נכשלה'};
         }
       }
