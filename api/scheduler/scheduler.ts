@@ -8,7 +8,7 @@ import { Fairness } from './fairness.ts';
 import { Member } from './member.ts';
 import { Opening } from './opening.ts';
 import { makeAssignmentTimeline, timelineRange, clockRange } from './assignmentTimeline.ts';
-import { localClock, missingSpans, segmentTimeline } from './livePlanning.ts';
+import { localClock, missingSpans, segmentTimeline, countsAsRest } from './livePlanning.ts';
 import { schedulerJobForDay } from './missionOccurrence.ts';
 import type {
   ScheduledAssignment, SchedulerAssignment, SchedulerInput, SchedulerJob, TimeRange,
@@ -116,7 +116,7 @@ export class Scheduler {
       const first=member.horizon[0],last=member.horizon.at(-1);
       return [member,{start:first?dayTimeToMiliseconds(first,'00:00'):null,end:last?dayTimeToMiliseconds(shiftDay(last,1),'00:00'):null}] as const;
     }));
-    const planningRestRatio = () => meanRestRatio([...chosen].map(([opening,member])=>{
+    const planningRestRatio = () => meanRestRatio([...chosen].filter(([opening])=>!countsAsRest(opening.rest)).map(([opening,member])=>{
       const range=opening.range()!;
       const neighbors=member.nearestShift(range);
       const boundary=bounds.get(member);
@@ -134,7 +134,7 @@ export class Scheduler {
     const score = () => { const m=metrics(); return .5*m.rest+.3*m.hours+.2*m.count; };
     const search = boundedSearch({
       items:movable, incumbent:baseline, score, place, release,
-      candidates:opening => fairness.rank(cohorts.get(opening.fairnessJobId)??[], Scheduler.eligibleFor(opening,cohorts,eligibility),opening.fairnessJobId,opening.range()),
+      candidates:opening => fairness.rank(cohorts.get(opening.fairnessJobId)??[], Scheduler.eligibleFor(opening,cohorts,eligibility),opening.fairnessJobId,countsAsRest(opening.rest)?null:opening.range()),
       budgetMs:1000, nodeLimit:2500,
     });
     for (const [opening,member] of search.placements) place(opening,member);
@@ -279,7 +279,7 @@ export class Scheduler {
     const rankedEligible = (opening: Opening, range: EmptyOpening['range']): Member[] => {
       const cohort = availabiltyMap.get(opening.fairnessJobId) ?? [];
       const eligible = Scheduler.eligibleFor(opening, availabiltyMap, eligibility);
-      return fairness.rank(cohort, eligible, opening.fairnessJobId, range);
+      return fairness.rank(cohort, eligible, opening.fairnessJobId, countsAsRest(opening.rest)?null:range);
     };
 
     // True when this member could take the opening if their current seat were released
@@ -303,7 +303,7 @@ export class Scheduler {
         }
 
         const cohort = availabiltyMap.get(hole.opening.fairnessJobId) ?? [];
-        const order = fairness.rank(cohort, uniqueDonors, hole.opening.fairnessJobId, hole.range);
+        const order = fairness.rank(cohort, uniqueDonors, hole.opening.fairnessJobId, countsAsRest(hole.opening.rest)?null:hole.range);
 
         for (const member of order) {
           for (const placement of donors) {
@@ -350,7 +350,7 @@ export class Scheduler {
       const eligible = Scheduler.eligibleFor(opening, availabiltyMap, eligibility);
 
       // Rank the members
-      let ranked = fairness.rank(mappedMembers, eligible, opening.fairnessJobId, range);
+      let ranked = fairness.rank(mappedMembers, eligible, opening.fairnessJobId, countsAsRest(opening.rest)?null:range);
 
       // Filter the members that are not reserved
       const reserved = ranked.filter((member) => !openings.slice(index + 1).some((later) => {

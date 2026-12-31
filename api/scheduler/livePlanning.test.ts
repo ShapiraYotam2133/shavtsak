@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {missingSpans,restRules,restDeficits,segmentTimeline} from './livePlanning.ts';
+import {missingSpans,restRules,restDeficits,segmentTimeline,countsAsRest} from './livePlanning.ts';
 import {makeAssignmentTimeline} from './assignmentTimeline.ts';
 import {Scheduler} from './scheduler.ts';
 import {Member} from './member.ts';
@@ -39,4 +39,45 @@ test('two segments of one occurrence count once, hours sum, release is reversibl
   member.credit('j',{start:mid,end},false,base);
   assert.equal(member.countOf('j'),1);assert.equal(member.hoursOf('j'),3);
   member.release('j',{start:mid,end});assert.equal(member.countOf('j'),1);assert.equal(member.hoursOf('j'),2);
+});
+
+const heavy=restRules({restBeforeHours:8,restAfterHours:8,requireBreak:true});
+const restDuty=restRules({restBeforeHours:0,restAfterHours:0,requireBreak:false});
+test('0/0 duty satisfies its own rest eligibility on both sides without becoming unoccupied',()=>{
+  const member=new Member(user,1);
+  member.credit('active-before',{start:1*h,end:5*h},true,heavy);
+  member.credit('active-after',{start:13*h,end:17*h},true,heavy);
+  const range={start:5*h,end:13*h};
+  assert.equal(countsAsRest(restDuty),true);
+  assert.equal(countsAsRest(restRules({restBeforeHours:0,restAfterHours:4})),false);
+  assert.equal(member.restConflicts(range,restDuty).length,0);
+  member.credit('rest-duty',range,false,restDuty);
+  assert.equal(member.occupies({start:6*h,end:7*h}),true);
+  assert.equal(member.hoursOf('rest-duty'),8);
+  assert.equal(member.countOf('rest-duty'),1);
+  assert.equal(member.restConflicts({start:13*h,end:17*h},heavy).length,0);
+  assert.equal(member.nearestShift({start:13*h,end:17*h}).previous?.end,5*h);
+});
+test('rest-compatible duty counts elapsed time, but does not erase a still unmet requirement',()=>{
+  const member=new Member(user,1);
+  member.credit('active',{start:1*h,end:5*h},true,heavy);
+  member.credit('rest-duty',{start:5*h,end:9*h},false,restDuty);
+  assert.equal(member.restConflicts({start:9*h,end:13*h},heavy).some(c=>c.missingHours===4),true);
+  assert.equal(member.restConflicts({start:13*h,end:17*h},heavy).length,0);
+  assert.equal(member.nearestShift({start:13*h,end:17*h}).previous?.end,5*h);
+});
+test('scheduler can fill rest-compatible duty immediately after an assigned active shift and count it toward subsequent rest',()=>{
+  const time=(clock:string)=>new Date(day+'T'+clock).getTime();
+  const previous=makeAssignmentTimeline({missionId:'active',day,missionName:'Example active',fairnessJobId:'active',startHour:'05:00',endHour:'09:00',requireBreak:true,...heavy});
+  const input:SchedulerInput={now:time('09:00'),users:[user],ranks:[{name:'חייל',rankId:1}],jobs:[
+    {id:'rest',name:'Example rest',fairnessJobId:'rest',days:[day],minMembers:1,startHour:'09:00',endHour:'17:00',minRank:'חייל',maxRank:'חייל',qualifications:[],requireBreak:false,preferLastPatrol:false,...restDuty},
+    {id:'next',name:'Example active next',fairnessJobId:'next',days:[day],minMembers:1,startHour:'17:00',endHour:'21:00',minRank:'חייל',maxRank:'חייל',qualifications:[],requireBreak:true,preferLastPatrol:false,...heavy},
+  ],doneAssignments:[{memberId:'A',jobId:'active',day,slot:0,done:true,timeline:previous}]};
+  const output=Scheduler.plan(input);
+  assert.equal(output.report.filled,2);
+  assert.equal(output.report.required,2);
+  assert.equal(output.assignments.every(a=>a.memberId==='A'),true);
+  const next=output.report.restByCategory.find(r=>r.categoryId==='next');
+  assert.equal(next?.averageBefore,8);
+  assert.equal(next?.beforeMeetingMinimum,1);
 });

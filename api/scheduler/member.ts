@@ -1,7 +1,7 @@
 import { attendanceSpan, attendanceMinutes } from '../../shared/attendance.ts';
 import type { DayStatus, Rank } from '../../shared/systemTypes.tsx';
 import { DEFAULT_ASSIGNMENT_WEIGHT, DEFAULT_HORIZON } from './constants.tsx';
-import { restRules, restDeficits, type RestRules, type RestSettings } from './livePlanning.ts';
+import { restRules, restDeficits, countsAsRest, type RestRules, type RestSettings } from './livePlanning.ts';
 import type { PresenceStatus, TimeRange } from './types.ts';
 import { dateToDayKey, dayTimeToMiliseconds, shiftDay } from '../globals.ts';
 
@@ -103,7 +103,7 @@ export class Member {
     return this.dayAssignments.some((r) => r.start < range.end && range.start < r.end);
   }
 
-  // Nearest stored shift before and after a time range
+  // Nearest rest-interrupting shift before and after a range (rest-compatible duties still occupy time).
   nearestShift(range: TimeRange): {
     previous: { end: number, requireBreak: boolean } | null
     nextStart: number | null
@@ -113,6 +113,7 @@ export class Member {
 
     // Find the nearest shift before and after the given time range
     for (const span of this.dayAssignments) {
+      if(countsAsRest(span))continue;
       if (span.end <= range.start && (previous === null || span.end > previous.end)) {
         previous = { end: span.end, requireBreak: span.requireBreak };
       }
@@ -162,7 +163,8 @@ export class Member {
     return this.departureRest.some(span => span.start < range.end && range.start < span.end);
   }
   restConflicts(range:TimeRange,rules:RestRules) {
-    return this.dayAssignments.flatMap(span=>restDeficits(range,rules,{
+    if(countsAsRest(rules))return [];
+    return this.dayAssignments.filter(span=>!countsAsRest(span)).flatMap(span=>restDeficits(range,rules,{
       previous:span.end<=range.start ? span : null,
       next:span.start>=range.end ? span : null,
     }).map(deficit=>({...deficit,jobId:span.jobId,start:span.start,end:span.end})));

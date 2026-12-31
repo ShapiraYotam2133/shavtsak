@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Treat zero-before/zero-after duties as rest-compatible: allow them adjacent to active duties, count elapsed time toward rest between active duties while preserving occupancy and fairness, and distinguish these duties in the planning report.
+
 - Default active/future operational-day imports to locked planning, automatically switch a loaded single-day roster with future shifts, and permit changing import mode without losing edited names. Treat planner-policy violations of externally prepared rosters as explicit warnings while retaining structural validation.
 
 - Import a prepared operational-day roster as locked planned assignments, including next-calendar-day shifts, without confirming actual attendance. Validate future starts against the whole staged roster.

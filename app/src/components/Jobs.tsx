@@ -461,6 +461,7 @@ export function Jobs() {
           </label>
           <label>שעות מנוחה לפני <input type="number" min="0" max="72" step="0.25" value={restBefore} onChange={e=>setRestBefore(e.target.value)} className="border rounded p-2 w-full" /></label>
           <label>שעות מנוחה אחרי <input type="number" min="0" max="72" step="0.25" value={restAfter} onChange={e=>setRestAfter(e.target.value)} className="border rounded p-2 w-full" /></label>
+          <p className="text-xs text-stone-600">כאשר שעות המנוחה לפני ואחרי הן 0, המשימה נחשבת מנוחה לצורך השיבוץ, אך עדיין תופסת את האדם ונספרת בשעות העבודה.</p>
           <label className="flex gap-2"><input type="checkbox" checked={restAdvisory} onChange={e=>setRestAdvisory(e.target.checked)} /> מנוחה ניתנת להחרגה מנומקת (לא לדרישות מחייבות)</label>
           <label className="flex items-center gap-3 text-sm font-medium text-emerald-900">
             <input

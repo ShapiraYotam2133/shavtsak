@@ -9,6 +9,11 @@ export function restRules(input: RestSettings): RestRules {
   if (![before, after].every(v => Number.isFinite(v) && v >= 0 && v <= 72)) throw new TypeError('Invalid rest hours');
   return { restBeforeHours: before, restAfterHours: after, restAdvisory: input.restAdvisory === true };
 }
+// An explicitly zero/zero rest policy represents a rest-compatible duty:
+// it occupies the person, but does not interrupt the elapsed rest interval between other duties.
+export function countsAsRest(rules:Partial<RestRules>):boolean {
+  return rules.restBeforeHours===0&&rules.restAfterHours===0;
+}
 export function localClock(ms: number): string {
   const date = new Date(ms);
   return String(date.getHours()).padStart(2,'0') + ':' + String(date.getMinutes()).padStart(2,'0');
@@ -34,15 +39,16 @@ export function missingSpans(window:TimeRange, assigned:readonly TimeRange[], re
   }
   return layers.flat();
 }
-export function restDeficits(range:TimeRange, rules:RestRules, neighbors:{previous:{end:number;restAfterHours:number;restAdvisory:boolean}|null;next:{start:number;restBeforeHours:number;restAdvisory:boolean}|null}) {
+export function restDeficits(range:TimeRange, rules:RestRules, neighbors:{previous:{end:number;restAfterHours:number;restBeforeHours?:number;restAdvisory:boolean}|null;next:{start:number;restBeforeHours:number;restAfterHours?:number;restAdvisory:boolean}|null}) {
   const hour=3600000;
   const out:{side:'before'|'after';missingHours:number;advisory:boolean}[]=[];
-  if(neighbors.previous){
+  if(countsAsRest(rules))return out;
+  if(neighbors.previous&&!countsAsRest(neighbors.previous)){
     const prior=neighbors.previous, gap=(range.start-prior.end)/hour;
     if(rules.restBeforeHours>gap) out.push({side:'before',missingHours:rules.restBeforeHours-gap,advisory:rules.restAdvisory});
     if(prior.restAfterHours>gap) out.push({side:'before',missingHours:prior.restAfterHours-gap,advisory:prior.restAdvisory});
   }
-  if(neighbors.next){
+  if(neighbors.next&&!countsAsRest(neighbors.next)){
     const next=neighbors.next,gap=(next.start-range.end)/hour;
     if(rules.restAfterHours>gap) out.push({side:'after',missingHours:rules.restAfterHours-gap,advisory:rules.restAdvisory});
     if(next.restBeforeHours>gap) out.push({side:'after',missingHours:next.restBeforeHours-gap,advisory:next.restAdvisory});

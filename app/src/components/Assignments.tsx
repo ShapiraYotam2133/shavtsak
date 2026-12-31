@@ -327,6 +327,7 @@ function MemberChoices({
 }
 
 function RestMetricCard({metric}:{metric:RestCategorySummary}) {
+  if(metric.requiredBefore===0&&metric.requiredAfter===0)return <div className="rounded-xl border border-emerald-200 p-3"><p className="mb-1 font-semibold">{metric.label} · {metric.durationHours.toFixed(1)} שעות</p><p className="text-emerald-800 font-medium">נספרת כמנוחה לצורך שיבוץ</p><p className="text-xs text-stone-600">{metric.assignments} שיבוצים · אין דרישת מנוחה לפני או אחרי. הזמן עדיין תפוס ונכלל בחישוב שעות העבודה והצדק.</p></div>
   const hours=(value:number|null|undefined)=>value==null?'לא ידוע':value.toFixed(1)+' שעות'
   const minimum=(met:number|null|undefined,samples:number,required:number|null|undefined)=>
     required==null?'לא הוגדרה דרישה': samples===0?'אין מדידות זמינות':`${met??0}/${samples} עומדים במינימום`
@@ -1145,7 +1146,7 @@ export function Assignments() {
             <details className="rounded-xl border border-emerald-200 p-3">
               <summary className="cursor-pointer font-medium">משימות נוספות ונתוני תכנון</summary>
               <div className="mt-3 flex flex-col gap-3">
-                <p>יחס מנוחה תכנוני לכלל המשימות: {runReport.planningRestRatio==null?'אין נתונים':runReport.planningRestRatio.toFixed(2)+'×'}</p>
+                <p>יחס מנוחה תכנוני למשימות הדורשות מנוחה: {runReport.planningRestRatio==null?'אין נתונים':runReport.planningRestRatio.toFixed(2)+'×'}</p>
                 <p className="text-xs text-stone-600">זהו אומדן חישובי המשתמש גם בגבולות תקופת התכנון, ואינו מדידה של מנוחה בפועל.</p>
                 {runReport.restByCategory?.filter(metric=>!metric.focus).map(metric=>(
                   <RestMetricCard key={[metric.categoryId,metric.durationHours,metric.requiredBefore,metric.requiredAfter].join('|')} metric={metric}/>
@@ -1157,13 +1158,14 @@ export function Assignments() {
             {runReport.unfilled.map((hole,index)=>(
               <div key={index} className="rounded-xl border border-amber-200 p-3">
                 <p className="font-semibold">{hole.jobName} · {hole.day} · {hole.startHour}–{hole.endHour}</p>
-                <p>{({qualification:'אין התאמה לדרגה או להכשרות',presence:'אין נוכחות לאורך כל המשימה',overlap:'התנגשות עם שיבוצים אחרים',rest:'מגבלת מנוחה או יציאה מוקדמת',search:'נדרשת בדיקה נוספת של השיבוץ'} as Record<string,string>)[hole.reason] ?? 'נדרשת בדיקה'}</p>
+                <p>{({qualification:'אין התאמה לדרגה או להכשרות',presence:'אין נוכחות לאורך כל המשימה',overlap:'התנגשות עם שיבוצים אחרים',rest:'מגבלת מנוחה או יציאה מוקדמת',search:'נמצאו מועמדים מתאימים במצב הנוכחי, אך החיפוש לא השלים את כל האיוש'} as Record<string,string>)[hole.reason] ?? 'נדרשת בדיקה'}</p>
                 {hole.candidates.map(candidate=>(
                   <div key={candidate.name} className="mt-2 border-t border-amber-100 pt-2">
-                    <p>{candidate.name} · {candidate.hoursSincePrevious === null ? 'אין משימה קודמת מתועדת' : `${candidate.hoursSincePrevious.toFixed(1)} שעות מאז משימה קודמת`}</p>
+                    <p>{candidate.name} · {candidate.hoursSincePrevious === null ? 'אין משימה קודמת שאינה נחשבת מנוחה ומתועדת' : `${candidate.hoursSincePrevious.toFixed(1)} שעות מאז משימה שאינה נחשבת מנוחה`}</p>
                     {candidate.missingBefore > 0 && <p>חסרות {candidate.missingBefore.toFixed(1)} שעות מנוחה לפני</p>}
                     {candidate.missingAfter > 0 && <p>חסרות {candidate.missingAfter.toFixed(1)} שעות מנוחה אחרי</p>}
                     {candidate.earlyDeparture && <p>יציאה מוקדמת</p>}
+                    {!candidate.earlyDeparture&&candidate.missingBefore===0&&candidate.missingAfter===0&&<p className="text-emerald-800">עומד במגבלות המנוחה והזמינות למקום זה</p>}
                   </div>
                 ))}
               </div>
