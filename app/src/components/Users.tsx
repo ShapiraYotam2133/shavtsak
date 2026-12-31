@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEv
 import { faCheck, faDownload, faFileExport, faFileImport, faPen, faPlus, faSquareCheck, faTrash } from '@fortawesome/free-solid-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome'
 import { exportUsersExcel, readFirstSheet } from '@shared/excelFuncs.ts'
-import { type DirectoryUser } from '@shared/systemTypes.tsx'
+import { attendanceHeadcount, reportDayKeys } from '@shared/attendanceHeadcount.ts'
+import { type DirectoryUser, type MissionRecord, type RankRecord } from '@shared/systemTypes.tsx'
 
-import { listQualifications, listRanks } from '../../services/jobService.tsx'
+import { listJobs, listQualifications, listRanks } from '../../services/jobService.tsx'
 import { createUser, deleteUser, importStatuses, importUsers, listUsers, updateUser } from '../../services/userService.tsx'
 import { useBarActions, type BarAction } from './ActionBar.tsx'
 import { Button } from './ButtonComponent.tsx'
@@ -51,6 +52,12 @@ export function Users() {
   const [people, setPeople] = useState<DirectoryUser[] | null>(null)
   const [catalog, setCatalog] = useState<string[]>([])
   const [ranks, setRanks] = useState<string[]>([])
+  const [rankRecords,setRankRecords]=useState<RankRecord[]>([])
+  const [summaryOpen,setSummaryOpen]=useState(false)
+  const [summaryMissions,setSummaryMissions]=useState<MissionRecord[]|null>(null)
+  const [summaryError,setSummaryError]=useState('')
+  const [summaryDay,setSummaryDay]=useState('')
+  const [summaryTime,setSummaryTime]=useState('')
   const [query, setQuery] = useState('')
   const [message, setMessage] = useState<string | null>(null)
   const [selecting, setSelecting] = useState(false)
@@ -83,7 +90,7 @@ export function Users() {
       setStatusCurrent(directory.statusCurrent)
       setStatusUpdatedAt(directory.statusUpdatedAt)
       setCatalog(nextCatalog.map((item) => item.name))
-      setRanks(nextRanks.map((item) => item.name))
+      setRanks(nextRanks.map((item) => item.name));setRankRecords(nextRanks)
       setMessage(null)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'טעינת המשתמשים נכשלה')
@@ -169,6 +176,13 @@ export function Users() {
     }
   }
 
+  const openSummary=async()=>{
+    setSummaryOpen(true);setSummaryError('');setSummaryMissions(null);setSummaryTime('')
+    const days=reportDayKeys(statusUpdatedAt)
+    const now= new Date(),today=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0')
+    setSummaryDay(days.includes(today)?today:days[0]??'')
+    try{setSummaryMissions(await listJobs())}catch(error){setSummaryError(error instanceof Error?error.message:'טעינת הגדרות המשימות נכשלה')}
+  }
   const choose = (personName: string) => {
     setNotice(null)
     setDeleteStep(0)
@@ -385,6 +399,7 @@ export function Users() {
       : <div className="flex min-h-0 flex-1 items-center justify-center"><Loader /></div>
   }
 
+  const summary=summaryOpen&&statusUpdatedAt&&summaryMissions?attendanceHeadcount({people,missions:summaryMissions,ranks:rankRecords,qualificationCatalog:catalog,reportTimestamp:statusUpdatedAt,day:summaryDay,atTime:summaryTime}):null
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
           <div className="flex shrink-0 items-center gap-2">
@@ -412,6 +427,7 @@ export function Users() {
               {statusPhase === 'done' ? <FontAwesomeIcon icon={faCheck} className="text-lg" /> : statusPhase === 'downloading' ? <FontAwesomeIcon icon={faDownload} className="text-lg" /> : 'דוח 1'}
             </button>
           </div>
+          <button type="button" disabled={busy} onClick={()=>void openSummary()} className="self-start rounded-xl border border-emerald-600 px-3 py-2 text-sm font-medium text-emerald-800 disabled:opacity-40">סיכום כוח אדם לפי דוח 1</button>
           {statusUpdatedAt && formatUpdatedAt(statusUpdatedAt) !== '' && (
             <p className="m-0 -mt-2 text-xs text-emerald-700">עודכן ב־<span dir="ltr">{formatUpdatedAt(statusUpdatedAt)}</span></p>
           )}
@@ -448,6 +464,28 @@ export function Users() {
         tabIndex={-1}
         onChange={(event) => { void onStatusFile(event) }}
       />
+      {summaryOpen&&<PopupComponent title="סיכום כוח אדם" onClose={()=>setSummaryOpen(false)}>
+        <div dir="rtl" className="flex flex-col gap-3">
+          {!statusUpdatedAt?<p>טרם נטען דוח 1. יש לטעון דוח נוכחות כדי לחשב כוח אדם.</p>:<>
+            <p className="text-xs text-stone-600">דוח אחרון: {formatUpdatedAt(statusUpdatedAt)}{!statusCurrent?' · ייתכן שנדרש עדכון':''}</p>
+            <label className="text-sm">תאריך<select className={fieldClass+' w-full'} value={summaryDay} onChange={e=>setSummaryDay(e.target.value)}>{reportDayKeys(statusUpdatedAt).map(d=><option key={d} value={d}>{d.split('-').reverse().join('/')}</option>)}</select></label>
+            <label className="text-sm">ספירה בשעה מסוימת (אופציונלי)<div className="flex gap-2"><input type="time" className={fieldClass+' flex-1'} value={summaryTime} onChange={e=>setSummaryTime(e.target.value)}/><button className="rounded-lg border px-3" onClick={()=>setSummaryTime('')}>כל היום</button></div></label>
+            {summaryError?<p role="alert" className="text-red-700">{summaryError}</p>:!summary?<Loader/>:<>
+              <p className="text-sm">{summaryTime?'נוכחים בשעה '+summaryTime:'נוכחים לפחות בחלק מיום קלנדרי (לא בהכרח בו-זמנית)'}: <strong>{summary.present}</strong> · כל היום: {summary.allDay}</p>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-xl bg-emerald-50 p-3"><p>מפקדים</p><p className="text-3xl font-bold">{summary.commanders}</p><p className="text-xs">כל היום: {summary.commandersAllDay}</p></div>
+                <div className="rounded-xl bg-emerald-50 p-3"><p>חיילים כשירים למשימה מבוקשת אחת לפחות</p><p className="text-3xl font-bold">{summary.operationalSoldiers}</p><p className="text-xs">כל היום: {summary.operationalAllDay}</p></div>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center text-sm">{summary.commanderBreakdown.map(item=><div className="rounded-lg border p-2" key={item.rank}>{item.rank}<p className="font-semibold">{item.count}</p></div>)}</div>
+              <h3 className="font-semibold">כשירות חיילים לפי משימה</h3>
+              {summary.groups.map(group=><div key={group.group} className="flex justify-between gap-2 rounded-lg border p-2"><span>{group.label}</span><strong>{group.rules.length?group.count:'אין הגדרת כשירות'}</strong></div>)}
+              <p className="text-sm">כשירים לכל שלושת הסוגים: <strong>{summary.groups.every(g=>g.rules.length)?summary.allQualified:'לא ניתן לקבוע'}</strong></p>
+              <p className="text-xs text-stone-600">חיילים ללא כשירות מזוהה לאחת המשימות: {summary.otherSoldiers}. ללא דרגה: {summary.unranked}. לא נכללו בדוח האחרון: {summary.notInReport}.</p>
+              <details className="rounded-lg border p-2 text-xs"><summary>הגדרות הכשירות ששימשו לספירה</summary>{summary.groups.map(group=><div key={group.group} className="mt-2"><strong>{group.label}</strong>{group.rules.length?group.rules.map((rule,i)=><p key={i}>{rule.name}: {rule.required.join(' + ')}</p>):<p>לא נמצאה הגדרה מתאימה. יש לוודא שהמשימות וההכשרות מוגדרות.</p>}</div>)}</details>
+            </>}
+          </>}
+        </div>
+      </PopupComponent>}
       {editing && (
         <PopupComponent title={editing === 'new' ? 'הוספה' : 'עדכון'} onClose={() => { if (pending) return; setFormError(null); setEditing(null) }}>
           <form onSubmit={(event) => { void save(event) }} className="flex flex-col gap-3">
