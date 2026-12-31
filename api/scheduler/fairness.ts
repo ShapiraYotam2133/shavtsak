@@ -14,7 +14,7 @@ export class Fairness {
   // Rank the given members for a job
   rank(
     members: readonly Member[], eligible: readonly Member[],
-    jobId: string, range: TimeRange | null
+    jobId: string, range: TimeRange | null, priority?:string
   ): Member[] {
     if (eligible.length === 0) return [];
 
@@ -26,14 +26,22 @@ export class Fairness {
     const countSpan = Math.max(1, ...counts)-Math.min(0,...counts);
     const hourSpan = Math.max(1,...hours)-Math.min(0,...hours);
     const meanHours = hours.reduce((a,b)=>a+b,0)/Math.max(1,hours.length);
+    const priorityCounts=priority?members.map(m=>m.priorityCountOf(priority)): [];
+    const priorityMean=priorityCounts.reduce((a,b)=>a+b,0)/Math.max(1,priorityCounts.length);
+    const prioritySpan=Math.max(1,...priorityCounts);
+    const work=members.map(m=>m.workHours());
+    const workMean=work.reduce((a,b)=>a+b,0)/Math.max(1,work.length);
+    const workSpan=Math.max(1,...work);
     const ranked = [...eligible];
     ranked.sort((mem_l, mem_r) => {
       // Sort by gap from the mean
       const score = (member:Member) => {
         const count = member.countOf(jobId);
         const countFairness = (count-mean)/countSpan;
-        const hoursFairness = (member.hoursOf(jobId)-meanHours)/hourSpan;
-        return 0.2*countFairness + 0.3*hoursFairness + 0.5*(range ? member.restDistance(range) : 0);
+        const hoursFairness = .5*(member.hoursOf(jobId)-meanHours)/hourSpan+.5*(member.workHours()-workMean)/workSpan;
+        const priorityFairness=priority?(member.priorityCountOf(priority)-priorityMean)/prioritySpan:countFairness;
+        const historicalCount=priority?.length ? .25*countFairness+.75*priorityFairness : countFairness;
+        return 0.2*historicalCount + 0.3*hoursFairness + 0.5*(range ? member.restDistance(range) : 0);
       };
       const gap = score(mem_l)-score(mem_r);
       if (Math.abs(gap)>1e-10) return gap;

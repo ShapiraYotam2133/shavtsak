@@ -1,14 +1,15 @@
 import { openingWindow } from '../../shared/planningWindow.ts';
 import { RANKS } from '../../shared/systemTypes.tsx';
 import { dayTimeToMiliseconds, rankLevels, shiftDay } from '../globals.ts';
-import { meanRestRatio, relativeRestPenalty, restRatio, summarizeRest } from './restQuality.ts';
+import { meanRestRatio, restRatio, summarizeRest } from './restQuality.ts';
+import {balancedRestPenalty,countPenalty,normalizedSpread,priorityCategory,isRestCreditTask} from './optimizationQuality.ts';
 import { boundedSearch } from './boundedSearch.ts';
 import { Eligibility } from './eligibility.ts';
 import { Fairness } from './fairness.ts';
 import { Member } from './member.ts';
 import { Opening } from './opening.ts';
 import { makeAssignmentTimeline, timelineRange, clockRange } from './assignmentTimeline.ts';
-import { localClock, missingSpans, segmentTimeline, countsAsRest } from './livePlanning.ts';
+import { localClock, missingSpans, segmentTimeline } from './livePlanning.ts';
 import { schedulerJobForDay } from './missionOccurrence.ts';
 import type {
   ScheduledAssignment, SchedulerAssignment, SchedulerInput, SchedulerJob, TimeRange,
@@ -82,7 +83,7 @@ export class Scheduler {
     const dependencies = input.jobs.some(job => job.preferLastPatrol);
     const fixed = (opening: Opening) => dependencies && (opening.preferLastPatrol || opening.jobName.startsWith('סיור -'));
     const place = (opening: Opening, member: Member) => {
-      member.credit(opening.fairnessJobId,opening.range()!,opening.requireBreak,{...opening.rest,occurrenceKey:opening.jobId+'|'+opening.day});
+      member.credit(opening.fairnessJobId,opening.range()!,opening.requireBreak,{...opening.rest,missionName:opening.jobName,startHour:opening.startHour,occurrenceKey:opening.jobId+'|'+opening.day});
       chosen.set(opening,member);
     };
     const release = (opening: Opening, member: Member) => {
@@ -95,13 +96,33 @@ export class Scheduler {
       if (fixed(opening)) place(opening,member);
       else baseline.set(opening,member);
     }
-    const spread = (values: number[]) => {
-      if (!values.length) return 0;
-      const mean = values.reduce((sum,value) => sum+value,0)/values.length;
-      const max = Math.max(1,...values);
-      return values.reduce((sum,value) => sum+Math.abs(value-mean),0)/values.length/max;
-    };
-    const active = [...new Set([...cohorts.values()].flat())];
+    // Compare members who could actually cover at least one of today's openings.
+    // A person absent for the entire relevant shift is not a current peer.
+    const comparable=new Map<string,Set<Member>>();
+    const priorityCohorts=new Map<string,Set<Member>>();
+    for(const opening of openings){
+      const range=opening.range();
+      if(!range)continue;
+      const qualified=(cohorts.get(opening.fairnessJobId)??[]).filter(m=>m.covers(range)&&eligibility.canPerform(m,opening.minRank,opening.maxRank,opening.qualifications));
+      const group=comparable.get(opening.fairnessJobId)??new Set<Member>();
+      const key=priorityCategory(opening.jobName,opening.startHour);
+      for(const m of qualified)group.add(m);
+      comparable.set(opening.fairnessJobId,group);
+      if(key){
+        const set=priorityCohorts.get(key)??new Set<Member>();
+        for(const m of qualified)set.add(m);
+        priorityCohorts.set(key,set);
+      }
+    }
+    // Overall hours are compared within peers with the same current eligible categories.
+    const hourCohorts=new Map<string,Member[]>();
+    for(const m of members){
+      const profile=[...comparable].filter(([,group])=>group.has(m)).map(([id])=>id).sort().join('|');
+      if(!profile)continue;
+      const group=hourCohorts.get(profile)??[];
+      group.push(m);hourCohorts.set(profile,group);
+    }
+    const mean=(values:readonly number[])=>values.length?values.reduce((a,b)=>a+b,0)/values.length:0;
     const observedRest = () => [...chosen].map(([opening,member])=>{
       const range=opening.range()!;
       const neighbors=member.nearestShift(range);
@@ -116,26 +137,34 @@ export class Scheduler {
       const first=member.horizon[0],last=member.horizon.at(-1);
       return [member,{start:first?dayTimeToMiliseconds(first,'00:00'):null,end:last?dayTimeToMiliseconds(shiftDay(last,1),'00:00'):null}] as const;
     }));
-    const planningRestRatio = () => meanRestRatio([...chosen].filter(([opening])=>!countsAsRest(opening.rest)).map(([opening,member])=>{
+    const restSamples = () => [...chosen].filter(([opening])=>!isRestCreditTask(opening.jobName)).map(([opening,member])=>{
       const range=opening.range()!;
-      const neighbors=member.nearestShift(range);
+      const neighbors=member.nearestShift(range,true);
       const boundary=bounds.get(member);
       const before=(range.start-(neighbors.previous?.end??boundary?.start??range.start))/3600000;
       const after=((neighbors.nextStart??boundary?.end??range.end)-range.end)/3600000;
-      return restRatio((range.end-range.start)/3600000,before,after);
-    }));
+      // Cap the planning credit to avoid rewarding a distant historic shift or
+      // absent time as if it were unlimited rest. Both sides are evaluated.
+      const duration=(range.end-range.start)/3600000;
+      return {duration,before:Math.max(0,Math.min(24,before)),after:Math.max(0,Math.min(24,after))};
+    });
+    const planningRestRatio=()=>meanRestRatio(restSamples().map(s=>restRatio(s.duration,s.before,s.after)));
     const metrics = () => {
-      const rest = relativeRestPenalty(planningRestRatio());
-      const hours = spread(active.map(member=>member.totalHours()));
-      const counts = [...cohorts].map(([id,cohort]) => spread(cohort.map(member=>member.countOf(id))));
-      const count = counts.reduce((a,b)=>a+b,0)/Math.max(1,counts.length);
+      const samples=restSamples();
+      const rest = balancedRestPenalty(samples.flatMap(s=>[2*s.before/s.duration,2*s.after/s.duration]));
+      const hours = mean([...hourCohorts.values()].filter(g=>g.length>1).map(g=>normalizedSpread(g.map(m=>m.workHours()))));
+      const ordinary = [...comparable].filter(([,g])=>g.size>1).map(([id,g])=>countPenalty([...g].map(m=>m.countOf(id))));
+      const priority = [...priorityCohorts].filter(([,g])=>g.size>1).map(([key,g])=>countPenalty([...g].map(m=>m.priorityCountOf(key))));
+      const priorityPenalty=priority.length ? .5*mean(priority)+.5*Math.max(...priority) : 0;
+      const ordinaryPenalty=ordinary.length ? .5*mean(ordinary)+.5*Math.max(...ordinary) : 0;
+      const count = priority.length ? .45*ordinaryPenalty+.55*priorityPenalty : ordinaryPenalty;
       return { rest, hours, count };
     };
     const score = () => { const m=metrics(); return .5*m.rest+.3*m.hours+.2*m.count; };
     const search = boundedSearch({
       items:movable, incumbent:baseline, score, place, release,
-      candidates:opening => fairness.rank(cohorts.get(opening.fairnessJobId)??[], Scheduler.eligibleFor(opening,cohorts,eligibility),opening.fairnessJobId,countsAsRest(opening.rest)?null:opening.range()),
-      budgetMs:1000, nodeLimit:2500,
+      candidates:opening => fairness.rank(cohorts.get(opening.fairnessJobId)??[], Scheduler.eligibleFor(opening,cohorts,eligibility),opening.fairnessJobId,isRestCreditTask(opening.jobName)?null:opening.range(),priorityCategory(opening.jobName,opening.startHour)),
+      budgetMs:8000, nodeLimit:25000, localBudgetMs:3000,
     });
     for (const [opening,member] of search.placements) place(opening,member);
     const assignments = [...chosen].map(([opening,member])=>Scheduler.assignmentOf(member,opening));
@@ -256,7 +285,7 @@ export class Scheduler {
     // Placement helper function
     const place = (member: Member, opening: Opening, range: NonNullable<ReturnType<Opening['range']>>) => {
       // Credit the member
-      member.credit(opening.fairnessJobId, range, opening.requireBreak, {...opening.rest,occurrenceKey:opening.jobId+"|"+opening.day});
+      member.credit(opening.fairnessJobId, range, opening.requireBreak, {...opening.rest,missionName:opening.jobName,startHour:opening.startHour,occurrenceKey:opening.jobId+"|"+opening.day});
 
       // Create an assignment for the member
       const assignment = Scheduler.assignmentOf(member, opening);
@@ -279,7 +308,7 @@ export class Scheduler {
     const rankedEligible = (opening: Opening, range: EmptyOpening['range']): Member[] => {
       const cohort = availabiltyMap.get(opening.fairnessJobId) ?? [];
       const eligible = Scheduler.eligibleFor(opening, availabiltyMap, eligibility);
-      return fairness.rank(cohort, eligible, opening.fairnessJobId, countsAsRest(opening.rest)?null:range);
+      return fairness.rank(cohort, eligible, opening.fairnessJobId, isRestCreditTask(opening.jobName)?null:range,priorityCategory(opening.jobName,opening.startHour));
     };
 
     // True when this member could take the opening if their current seat were released
@@ -288,7 +317,7 @@ export class Scheduler {
       try {
         return Scheduler.eligibleFor(opening, availabiltyMap, eligibility).includes(placement.member);
       } finally {
-        placement.member.credit(placement.opening.fairnessJobId, placement.range, placement.opening.requireBreak,{...placement.opening.rest,occurrenceKey:placement.opening.jobId+"|"+placement.opening.day});
+        placement.member.credit(placement.opening.fairnessJobId, placement.range, placement.opening.requireBreak,{...placement.opening.rest,missionName:placement.opening.jobName,startHour:placement.opening.startHour,occurrenceKey:placement.opening.jobId+"|"+placement.opening.day});
       }
     };
 
@@ -303,7 +332,7 @@ export class Scheduler {
         }
 
         const cohort = availabiltyMap.get(hole.opening.fairnessJobId) ?? [];
-        const order = fairness.rank(cohort, uniqueDonors, hole.opening.fairnessJobId, countsAsRest(hole.opening.rest)?null:hole.range);
+        const order = fairness.rank(cohort, uniqueDonors, hole.opening.fairnessJobId, isRestCreditTask(hole.opening.jobName)?null:hole.range,priorityCategory(hole.opening.jobName,hole.opening.startHour));
 
         for (const member of order) {
           for (const placement of donors) {
@@ -332,7 +361,7 @@ export class Scheduler {
     // Starvation helper function
     const starvesLater = (member: Member, opening: Opening, range: NonNullable<ReturnType<Opening['range']>>, index: number) => {
       const before = openings.slice(index + 1).map((later) => Scheduler.eligibleFor(later, availabiltyMap, eligibility).length);
-      member.credit(opening.fairnessJobId, range, opening.requireBreak, {...opening.rest,occurrenceKey:opening.jobId+"|"+opening.day});
+      member.credit(opening.fairnessJobId, range, opening.requireBreak, {...opening.rest,missionName:opening.jobName,startHour:opening.startHour,occurrenceKey:opening.jobId+"|"+opening.day});
 
       // Check if the member starves later
       const starved = openings.slice(index + 1).some((later, offset) => (
@@ -350,7 +379,7 @@ export class Scheduler {
       const eligible = Scheduler.eligibleFor(opening, availabiltyMap, eligibility);
 
       // Rank the members
-      let ranked = fairness.rank(mappedMembers, eligible, opening.fairnessJobId, countsAsRest(opening.rest)?null:range);
+      let ranked = fairness.rank(mappedMembers, eligible, opening.fairnessJobId, isRestCreditTask(opening.jobName)?null:range,priorityCategory(opening.jobName,opening.startHour));
 
       // Filter the members that are not reserved
       const reserved = ranked.filter((member) => !openings.slice(index + 1).some((later) => {
@@ -524,7 +553,10 @@ export class Scheduler {
       if (!member) continue;
 
       if (assignment.timeline) {
-        member.credit(assignment.timeline.fairnessJobId, timelineRange(assignment.timeline), assignment.timeline.requireBreak, {...assignment.timeline,occurrenceKey:assignment.timeline.occurrenceKey});
+        const snapshot=schedulerJobForDay(jobs,assignment.jobId,assignment.day);
+        // Use the persisted occurrence clock, when available, to classify a split handover.
+        const startHour=snapshot?.plannedStartAt?localClock(new Date(snapshot.plannedStartAt).getTime()):assignment.timeline.startHour;
+        member.credit(assignment.timeline.fairnessJobId, timelineRange(assignment.timeline), assignment.timeline.requireBreak, {...assignment.timeline,startHour,occurrenceKey:assignment.timeline.occurrenceKey});
         continue;
       }
       // Get the job
@@ -541,7 +573,7 @@ export class Scheduler {
       ).range();
 
       // Credit the member
-      member.credit(job.fairnessJobId, range, job.requireBreak, {...job,occurrenceKey:job.id+"|"+assignment.day});
+      member.credit(job.fairnessJobId, range, job.requireBreak, {...job,missionName:job.name,startHour:job.startHour,occurrenceKey:job.id+"|"+assignment.day});
     }
   }
 

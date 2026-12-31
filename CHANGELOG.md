@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Add a read-only two-operational-day analysis of saved assignments, with per-person occupied/unassigned hours, rest-compatible time using stored policies, daily and aggregate summaries, complete task sequences, and review flags for overlaps, documented rest gaps, and repeated shifts.
+- Improve schedule quality scoring with effective recovery, worst-quartile rest penalties, historical count variance and a soft one-third count-gap target. Track priority categories independently, favor longer prior recovery, and add bounded incumbent exchanges while preserving coverage and existing eligibility rules.
+
+- Add a read-only two-operational-day analysis of saved assignments, with per-person effective work/rest hours, daily and aggregate summaries, complete task sequences, and review flags for overlaps, documented rest gaps, and repeated shifts.
 
 - Keep the daily export at six four-hour bands, omit redundant guard clocks and overnight dates, label the readiness handover, and stack miscellaneous occurrences independently in the extra-duties column. Preserve full dated records in the detail sheet.
 

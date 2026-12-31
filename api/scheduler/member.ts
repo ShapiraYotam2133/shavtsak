@@ -1,3 +1,4 @@
+import {isRestCreditTask,priorityCategory} from './optimizationQuality.ts';
 import { attendanceSpan, attendanceMinutes } from '../../shared/attendance.ts';
 import type { DayStatus, Rank } from '../../shared/systemTypes.tsx';
 import { DEFAULT_ASSIGNMENT_WEIGHT, DEFAULT_HORIZON } from './constants.tsx';
@@ -6,7 +7,7 @@ import type { PresenceStatus, TimeRange } from './types.ts';
 import { dateToDayKey, dayTimeToMiliseconds, shiftDay } from '../globals.ts';
 
 // Shift span type
-type DayAssignment = TimeRange & RestRules & { requireBreak:boolean; jobId:string; occurrenceKey?:string };
+type DayAssignment = TimeRange & RestRules & { requireBreak:boolean; jobId:string; occurrenceKey?:string; priorityKey?:string; priorityRef?:string; workCredit:number };
 
 // Member status type
 export type MemberStatus = {
@@ -28,6 +29,9 @@ export class Member {
   private readonly dayAssignments: DayAssignment[] = [];
   private readonly jobCounter = new Map<string, number>();
   private readonly occurrenceRefs = new Map<string, number>();
+  private readonly priorityCounts = new Map<string,number>();
+  private readonly priorityRefs = new Map<string,number>();
+  private effectiveWorkHours = 0;
   private readonly jobHours = new Map<string, number>();
   private readonly statusByDay = new Map<string, PresenceStatus>();
   public horizon: string[] = []; // String dates of the member's presence horizon
@@ -104,7 +108,7 @@ export class Member {
   }
 
   // Nearest rest-interrupting shift before and after a range (rest-compatible duties still occupy time).
-  nearestShift(range: TimeRange): {
+  nearestShift(range: TimeRange, effectiveWork = false): {
     previous: { end: number, requireBreak: boolean } | null
     nextStart: number | null
   } {
@@ -113,7 +117,7 @@ export class Member {
 
     // Find the nearest shift before and after the given time range
     for (const span of this.dayAssignments) {
-      if(countsAsRest(span))continue;
+      if(effectiveWork?span.workCredit===0:countsAsRest(span))continue;
       if (span.end <= range.start && (previous === null || span.end > previous.end)) {
         previous = { end: span.end, requireBreak: span.requireBreak };
       }
@@ -147,16 +151,26 @@ export class Member {
   }
 
   // Credit a finished assignment to the member
-  credit(jobId: string, range: TimeRange | null, requireBreak = false, settings:RestSettings & {occurrenceKey?:string} = {}): void {
+  credit(jobId: string, range: TimeRange | null, requireBreak = false, settings:RestSettings & {occurrenceKey?:string;missionName?:string;startHour?:string} = {}): void {
     const key = settings.occurrenceKey ? jobId + '|' + settings.occurrenceKey : undefined;
     const refs = key ? (this.occurrenceRefs.get(key) ?? 0) : 0;
     if (!refs) this.jobCounter.set(jobId, this.countOf(jobId) + 1);
     if (key) this.occurrenceRefs.set(key,refs+1);
     if (range) {
-      this.jobHours.set(jobId,this.hoursOf(jobId)+(range.end-range.start)/3600000);
-      this.dayAssignments.push({ ...range, requireBreak, ...restRules({requireBreak,...settings}), jobId, occurrenceKey:key });
+      const duration=(range.end-range.start)/3600000;
+      const workCredit=isRestCreditTask(settings.missionName??'')?0:duration;
+      const priorityKey=priorityCategory(settings.missionName??'',settings.startHour??'');
+      const priorityRef=priorityKey&&key?priorityKey+'|'+key:undefined;
+      const previous=priorityRef?(this.priorityRefs.get(priorityRef)??0):0;
+      if(priorityKey&&!previous)this.priorityCounts.set(priorityKey,this.priorityCountOf(priorityKey)+1);
+      if(priorityRef)this.priorityRefs.set(priorityRef,previous+1);
+      this.effectiveWorkHours+=workCredit;
+      this.jobHours.set(jobId,this.hoursOf(jobId)+duration);
+      this.dayAssignments.push({ ...range, requireBreak, ...restRules({requireBreak,...settings}), jobId, occurrenceKey:key,priorityKey,priorityRef,workCredit });
     }
   }
+  priorityCountOf(key:string):number { return this.priorityCounts.get(key)??0; }
+  workHours():number { return this.effectiveWorkHours; }
   hoursOf(jobId:string):number { return this.jobHours.get(jobId) ?? 0; }
   totalHours(): number { return [...this.jobHours.values()].reduce((sum, hours) => sum + hours, 0); }
   earlyDepartureConflict(range: TimeRange): boolean {
@@ -191,13 +205,13 @@ export class Member {
 
   // Calculate the distance of both before and after shifts from the given time range
   restDistance(range: TimeRange): number {
-    const { previous, nextStart } = this.nearestShift(range);
+    const { previous, nextStart } = this.nearestShift(range,true);
     
     // Calculations for before and after shifts
     const cap = 24 * 3600000;
     const beforeRest = previous ? Math.min(cap, Math.max(0,range.start-previous.end)) : cap;
     const afterRest = nextStart !== null ? Math.min(cap,Math.max(0,nextStart-range.end)) : cap;
-    return 1 - (beforeRest+afterRest)/(2*cap);
+    return 1 - (2*beforeRest+afterRest)/(3*cap);
   }
 
   // Release a finished assignment from the member
@@ -207,6 +221,10 @@ export class Member {
     const index = this.dayAssignments.findIndex((r) => r.jobId===jobId && r.start === range.start && r.end === range.end);
     if (index < 0) return;
     const [removed]=this.dayAssignments.splice(index,1);
+    this.effectiveWorkHours=Math.max(0,this.effectiveWorkHours-removed.workCredit);
+    const priorityRemaining=removed.priorityRef?Math.max(0,(this.priorityRefs.get(removed.priorityRef)??1)-1):0;
+    if(removed.priorityRef){if(priorityRemaining)this.priorityRefs.set(removed.priorityRef,priorityRemaining);else this.priorityRefs.delete(removed.priorityRef);}
+    if(removed.priorityKey&&!priorityRemaining)this.priorityCounts.set(removed.priorityKey,Math.max(0,this.priorityCountOf(removed.priorityKey)-1));
     const key=removed.occurrenceKey;
     const refs=key ? Math.max(0,(this.occurrenceRefs.get(key)??1)-1) : 0;
     if(key) { if(refs) this.occurrenceRefs.set(key,refs); else this.occurrenceRefs.delete(key); }
