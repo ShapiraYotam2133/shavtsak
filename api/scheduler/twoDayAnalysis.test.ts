@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {analyzeTwoDays} from '../../shared/twoDayAnalysis.ts'
+import {analyzeTwoDays,analyzeSchedules} from '../../shared/twoDayAnalysis.ts'
 import type {ScheduleSlot} from '../../shared/systemTypes.tsx'
 
 const selected='2026-01-02'
@@ -117,4 +117,42 @@ test('officer to morning patrol is allowed but remains a dense sequence for revi
  const a=analyzeTwoDays(rows,[],[],selected).people[0];
  assert.equal(a.flags.some(f=>f.kind==='rest-deficit'),false);
  assert.equal(a.flags.some(f=>f.kind==='short-gap'),true);
+});
+
+
+test('one day uses the selected operational window and excludes earlier assignments',()=>{
+ const rows=[slot('A','Earlier','2025-12-30T05:00','2025-12-30T09:00'),slot('A','Current','2026-01-02T21:00','2026-01-03T05:00'),slot('A','Next','2026-01-03T05:00','2026-01-03T09:00')];
+ const report=analyzeSchedules(rows,[],[],selected,'one');
+ assert.equal(report.durationHours,24);
+ assert.deepEqual(report.dates,[selected]);
+ assert.equal(report.people[0].workHours,8);
+ assert.equal(report.people[0].occurrenceCount,1);
+});
+test('all history covers the earliest through latest actual span, including carryover but not cancelled rows',()=>{
+ const rows=[slot('A','Early','2025-12-30T01:00','2025-12-30T05:00'),
+ slot('A','כרמל ב׳','2026-01-02T05:00','2026-01-02T13:00'),slot('A','Late','2026-01-02T21:00','2026-01-03T09:00'),
+ slot('A','Cancelled','2026-02-01T05:00','2026-02-01T09:00',{cancelled:true}),
+ slot('B','Invalid','2026-01-10T05:00','2026-01-10T09:00',{plannedStartAt:'invalid'})];
+ const report=analyzeSchedules(rows,[],[],selected,'all');
+ assert.equal(report.firstDay,'2025-12-29');
+ assert.equal(report.lastDay,'2026-01-03');
+ assert.equal(report.durationHours,144);
+ assert.equal(report.invalidRows,1);
+ const a=report.people.find(p=>p.name==='A')!;
+ assert.equal(a.workHours,16);
+ assert.equal(a.effectiveRestHours,128);
+ assert.equal(a.occurrenceCount,3);
+ assert.deepEqual(report.dayCounts,[1,0,0,0,2,1]);
+ assert.equal(a.byTask.find(t=>t.restCompatible)?.count,1);
+});
+test('full history reports repeated duties across each consecutive pair but not across missing days',()=>{
+ const rows=['2025-12-29','2025-12-30','2026-01-01','2026-01-02'].map(d=>slot('A','Task',d+'T05:00',d+'T09:00'));
+ const person=analyzeSchedules(rows,[],[],selected,'all').people[0];
+ assert.equal(person.flags.filter(f=>f.kind==='repeat').length,2);
+});
+test('empty all-history selection has no recorded people and keeps a safe fallback period',()=>{
+ const report=analyzeSchedules([],[],[],selected,'all');
+ assert.equal(report.assignedPeople,0);
+ assert.equal(report.averages,null);
+ assert.deepEqual(report.dates,[selected]);
 });

@@ -1,7 +1,8 @@
-import {useState} from 'react'
+import {useMemo,useState} from 'react'
 import {exportDateTime} from '@shared/scheduleExport.ts'
 import {normalizeTaskName} from '@shared/importMatching.ts'
-import type {AnalysisFlag, PersonAnalysis, TwoDayAnalysis} from '@shared/twoDayAnalysis.ts'
+import {analyzeSchedules,type AnalysisScope,type AnalysisFlag,type PersonAnalysis} from '@shared/twoDayAnalysis.ts'
+import type {DirectoryUser,ScheduleSlot,MissionOccurrenceRecord} from '@shared/systemTypes.tsx'
 import {PopupComponent} from './PopupComponent.tsx'
 
 const fmt=(value:number|null)=>value===null?'לא ידוע':Number(value.toFixed(2)).toString()+' ש׳'
@@ -15,6 +16,12 @@ const flagTitle:Record<AnalysisFlag['kind'],string>={
 
 function PersonCard({person,total}:{person:PersonAnalysis;total:number}){
   const hard=person.flags.filter(warning).length,review=reviewCount(person)
+  const daily=<div className="grid gap-2 text-xs sm:grid-cols-2">
+      {person.days.map(d=><div key={d.day} className="rounded-lg bg-emerald-50 p-2">
+        <b>{date(d.day)}</b> · {d.tasks} משימות<br/>
+        במשימה: {fmt(d.hours-d.restCompatibleHours)} · מנוחה: {fmt(d.unassignedHours+d.restCompatibleHours)}
+      </div>)}
+    </div>
   if(!person.tasks.length&&!person.invalidRows)return <div className="rounded-xl border border-stone-200 p-3">
     <div className="font-medium">{person.name} {person.rank&&<span className="text-xs text-stone-500">· {person.rank}</span>}</div>
     <p className="text-xs text-stone-600">אין שיבוצים מתועדים בטווח. לא ידוע אם נכח או נח.</p>
@@ -33,12 +40,10 @@ function PersonCard({person,total}:{person:PersonAnalysis;total:number}){
     <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-emerald-100" aria-hidden="true">
       <div className="bg-emerald-700" style={{width:100*person.workHours/total+'%'}}/>
     </div>
-    <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
-      {person.days.map(d=><div key={d.day} className="rounded-lg bg-emerald-50 p-2">
-        <b>{date(d.day)}</b> · {d.tasks} משימות<br/>
-        במשימה: {fmt(d.hours-d.restCompatibleHours)} · מנוחה: {fmt(d.unassignedHours+d.restCompatibleHours)}
-      </div>)}
-    </div>
+    {person.days.length>2?<details className="mt-3 rounded-lg border border-emerald-100 p-2">
+      <summary className="cursor-pointer text-xs font-medium">פירוט יומי · {person.days.filter(d=>d.tasks>0).length} מתוך {person.days.length} ימים עם שיבוץ</summary>
+      <div className="mt-2">{daily}</div>
+    </details>:<div className="mt-3">{daily}</div>}
     <h3 className="mt-3 font-medium">פירוט לפי משימה</h3>
     <div className="mt-1 overflow-x-auto">
       <table className="w-full text-xs text-right">
@@ -72,7 +77,10 @@ function PersonCard({person,total}:{person:PersonAnalysis;total:number}){
   </details>
 }
 
-export function TwoDayAnalysisPanel({report,onClose}:{report:TwoDayAnalysis;onClose:()=>void}){
+export type AnalysisSource={slots:readonly ScheduleSlot[];roster:readonly Pick<DirectoryUser,'name'|'rank'>[];occurrences:readonly MissionOccurrenceRecord[];selectedDay:string}
+export function TwoDayAnalysisPanel({source,onClose}:{source:AnalysisSource;onClose:()=>void}){
+  const [scope,setScope]=useState<AnalysisScope>('two')
+  const report=useMemo(()=>analyzeSchedules(source.slots,source.roster,source.occurrences,source.selectedDay,scope),[source,scope])
   const [query,setQuery]=useState('')
   const [sort,setSort]=useState<'review'|'hours'|'free'|'name'>('review')
   const [showAll,setShowAll]=useState(false)
@@ -85,11 +93,20 @@ export function TwoDayAnalysisPanel({report,onClose}:{report:TwoDayAnalysis;onCl
   const rows=report.people.filter(p=>(showAll||p.tasks.length>0||p.invalidRows>0)&&(!onlyFlags||p.flags.length>0)&&p.name.includes(query.trim())&&(!taskFilter||p.byTask.some(t=>normalizeTaskName(t.name)===taskFilter)))
     .sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'he'):sort==='hours'?b.workHours-a.workHours:sort==='free'?a.effectiveRestHours-b.effectiveRestHours:
       b.flags.filter(warning).length-a.flags.filter(warning).length||reviewCount(b)-reviewCount(a)||b.workHours-a.workHours)
-  return <PopupComponent title="ניתוח שני שיבוצים אחרונים" onClose={onClose} wide>
+  const dayCards=<div className="grid grid-cols-2 gap-2 text-xs">
+        {report.dates.map((day,i)=><div key={day} className="rounded-lg border border-emerald-100 p-2">
+          <b>{date(day)}</b> · {report.dayCounts[i]?report.dayCounts[i]+' שיבוצי אנשים':'לא נמצאו שיבוצים שמורים'}
+        </div>)}
+      </div>
+  return <PopupComponent title="ניתוח שיבוצים" onClose={onClose} wide>
     <div dir="rtl" className="flex flex-col gap-3 text-sm text-emerald-950">
-      <h2 className="text-lg font-semibold">ניתוח שני שיבוצים אחרונים</h2>
+      <h2 className="text-lg font-semibold">ניתוח שיבוצים</h2>
+      <div role="group" aria-label="טווח ניתוח" className="grid grid-cols-3 gap-1 rounded-xl bg-emerald-50 p-1 text-xs">
+        {([['one','היום הנבחר'],['two','שני שיבוצים אחרונים'],['all','כל השיבוצים']] as const).map(([key,label])=><button key={key} type="button" aria-pressed={scope===key} onClick={()=>{setScope(key);setTaskFilter('')}} className={'rounded-lg px-2 py-2 font-medium '+(scope===key?'bg-emerald-700 text-white':'text-emerald-900 hover:bg-emerald-100')}>{label}</button>)}
+      </div>
       <p dir="ltr" className="text-right font-medium">{exportDateTime(report.start)} – {exportDateTime(report.end)} · {report.durationHours}h</p>
-      <p className="text-xs text-stone-600">היום הנבחר והיום שלפניו. מנוחה אפקטיבית כוללת זמן ללא משימה וכן כרמל ב׳ ומפקד כרמל ב׳; שניהם עדיין נספרים במספר המשימות. הנתונים מבוססים על שיבוצים שמורים, לא על מדידת שינה או נוכחות.</p>
+      <p className="text-xs text-stone-600">{scope==='one'?'היום המוצג בלוח.':scope==='two'?'היום המוצג בלוח והיום שלפניו.':'כל השיבוצים השמורים שאינם מבוטלים, כולל שיבוצים מתוכננים לעתיד.'} מנוחה אפקטיבית כוללת זמן ללא משימה וכן כרמל ב׳ ומפקד כרמל ב׳; שניהם עדיין נספרים במספר המשימות. הנתונים מבוססים על שיבוצים שמורים, לא על מדידת שינה או נוכחות.</p>
+      {scope==='all'&&<p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">בניתוח מצטבר, ימים ללא שיבוץ אינם הוכחה לנוכחות או למנוחה בפועל. יש להשוות עומס בין אנשים שהיו זמינים לתקופות דומות.</p>}
       <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
         <div className="rounded-lg bg-emerald-50 p-3">משובצים בתקופה <strong className="block text-lg">{report.assignedPeople}</strong></div>
         <div className="rounded-lg bg-emerald-50 p-3">ממוצע זמן במשימה<strong className="block text-lg">{fmt(report.averages?.work??null)}</strong></div>
@@ -97,11 +114,10 @@ export function TwoDayAnalysisPanel({report,onClose}:{report:TwoDayAnalysis;onCl
         <div className="rounded-lg bg-emerald-50 p-3">ממוצע משימות<strong className="block text-lg">{report.averages?.tasks.toFixed(1)??'—'}</strong></div>
       </div>
       {!!assigned.length&&<p className="text-xs">טווח שעות במשימה: {fmt(Math.min(...assigned.map(p=>p.workHours)))}–{fmt(Math.max(...assigned.map(p=>p.workHours)))}. הממוצעים כוללים רק אנשים עם שיבוץ מתועד.</p>}
-      <div className="grid grid-cols-2 gap-2 text-xs">
-        {[report.firstDay,report.secondDay].map((day,i)=><div key={day} className="rounded-lg border border-emerald-100 p-2">
-          <b>{date(day)}</b> · {report.dayCounts[i]?report.dayCounts[i]+' שיבוצי אנשים':'לא נמצאו שיבוצים שמורים'}
-        </div>)}
-      </div>
+      {report.dates.length>2?<details className="rounded-lg border border-emerald-100 p-2">
+        <summary className="cursor-pointer text-xs font-medium">{report.dayCounts.filter(c=>c>0).length} מתוך {report.dates.length} ימים עם שיבוצים מתועדים · פירוט יומי</summary>
+        <div className="mt-2">{dayCards}</div>
+      </details>:dayCards}
       <p className="text-xs"><span className="font-medium text-red-700">{hardPeople} עם התראות</span> · <span className="font-medium text-amber-800">{reviewPeople} עם רצפים או פערים לבדיקה (כולל התראות)</span> · {report.directoryWithoutWork} ללא שיבוץ מתועד</p>
       {(report.invalidRows>0||report.unknownPolicies>0)&&<p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{report.invalidRows>0&&report.invalidRows+' שיבוצים עם שעות לא תקינות לא חושבו. '}{report.unknownPolicies>0&&report.unknownPolicies+' שיבוצים בלי מדיניות מנוחה שמורה; בדיקת הדרישות חלקית. '}</p>}
       <div className="flex flex-wrap gap-2 text-xs">
@@ -113,7 +129,7 @@ export function TwoDayAnalysisPanel({report,onClose}:{report:TwoDayAnalysis;onCl
       <label className="flex flex-col gap-1 text-xs">סינון לפי משימה<select className="rounded-lg border border-emerald-200 p-2" value={taskFilter} onChange={e=>setTaskFilter(e.target.value)}>
         <option value="">כל המשימות</option>{taskOptions.map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select></label>
-      {taskFilter&&<p className="text-xs text-stone-600">מוצגים אנשים ששובצו במשימה שנבחרה; הסכומים מתייחסים לכל משימותיהם ביומיים.</p>}
+      {taskFilter&&<p className="text-xs text-stone-600">מוצגים אנשים ששובצו במשימה שנבחרה; הסכומים מתייחסים לכל משימותיהם בטווח שנבחר.</p>}
       <div className="flex flex-wrap gap-3 text-xs">
         <label className="flex items-center gap-1"><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)}/> גם משתמשים ללא שיבוץ</label>
         <label className="flex items-center gap-1"><input type="checkbox" checked={onlyFlags} onChange={e=>setOnlyFlags(e.target.checked)}/> רק אנשים עם התראות או נתונים חסרים</label>

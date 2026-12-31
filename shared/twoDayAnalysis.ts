@@ -22,8 +22,9 @@ export type PersonAnalysis={
   workHours:number;effectiveRestHours:number;restPeriods:Span[];byTask:TaskBreakdown[];
   days:DayAnalysis[];flags:AnalysisFlag[];invalidRows:number;unknownPolicies:number
 }
+export type AnalysisScope='one'|'two'|'all'
 export type TwoDayAnalysis={
-  firstDay:string;secondDay:string;start:number;end:number;durationHours:number;
+  scope:AnalysisScope;firstDay:string;secondDay:string;lastDay:string;dates:string[];start:number;end:number;durationHours:number;
   people:PersonAnalysis[];assignedPeople:number;directoryWithoutWork:number;
   dayCounts:number[];invalidRows:number;unknownPolicies:number;
   averages:{assigned:number;unassigned:number;restCompatible:number;planningRest:number;work:number;effectiveRest:number;tasks:number}|null
@@ -71,10 +72,10 @@ function totals(tasks:readonly AnalysisTask[],window:Span){
   return {assigned,unassigned,restCompatible,planningRest:unassigned+restCompatible,longest:longest/HOUR,work:activeHours,effectiveRest:duration-activeHours,restPeriods}
 }
 
-function personFlags(tasks:AnalysisTask[],firstDay:string,secondDay:string):{flags:AnalysisFlag[];minGapHours:number|null}{
+function personFlags(tasks:AnalysisTask[],firstDay:string,lastDay:string):{flags:AnalysisFlag[];minGapHours:number|null}{
   const flags:AnalysisFlag[]=[]
   // Full saved intervals are used for rest gaps; only pairs whose assignments
-  // intersect the selected two days are considered. No assumed rest at edges.
+  // intersect the selected period are considered. No assumed rest at edges.
   let occupiedEnd:number|null=null,prevOccupied:AnalysisTask|null=null
   for(const t of tasks){
     if(occupiedEnd!==null){
@@ -115,28 +116,50 @@ function personFlags(tasks:AnalysisTask[],firstDay:string,secondDay:string):{fla
   const repeat=new Map<string,Map<string,AnalysisTask>>()
   for(const t of tasks){
     const day=operationalDay(t.occurrenceStart)
-    if(day!==firstDay&&day!==secondDay)continue
+    if(day<firstDay||day>lastDay)continue
     const key=t.category+'|'+exportDateTime(t.occurrenceStart).slice(11)
     const days=repeat.get(key)??new Map<string,AnalysisTask>()
     if(!days.has(day))days.set(day,t)
     repeat.set(key,days)
   }
   for(const days of repeat.values()){
-    const a=days.get(firstDay),b=days.get(secondDay)
-    if(a&&b&&a.occurrence!==b.occurrence)flags.push({kind:'repeat',message:'משימה חוזרת באותה שעת התחלה בשני ימי השיבוץ · '+a.name+' ('+exportDateTime(a.occurrenceStart)+') · '+b.name+' ('+exportDateTime(b.occurrenceStart)+')'})
+    for(const [day,a] of days){
+      const b=days.get(shiftDay(day,1))
+      if(b&&a.occurrence!==b.occurrence)flags.push({kind:'repeat',message:'משימה חוזרת באותה שעת התחלה בימים רצופים · '+a.name+' ('+exportDateTime(a.occurrenceStart)+') · '+b.name+' ('+exportDateTime(b.occurrenceStart)+')'})
+    }
   }
   return {flags,minGapHours}
 }
 
+// The existing two-day entry point remains stable for other callers.
 export function analyzeTwoDays(slots:readonly ScheduleSlot[],roster:readonly Pick<DirectoryUser,'name'|'rank'>[],occurrences:readonly MissionOccurrenceRecord[],selectedDay:string):TwoDayAnalysis{
-  const second=planningDayWindow(selectedDay)
-  if(!second)throw new Error('תאריך הניתוח אינו תקין')
-  const firstDay=shiftDay(selectedDay,-1),first=planningDayWindow(firstDay)!
-  const window={start:first.start,end:second.end}
+  return analyzeSchedules(slots,roster,occurrences,selectedDay,'two')
+}
+
+export function analyzeSchedules(slots:readonly ScheduleSlot[],roster:readonly Pick<DirectoryUser,'name'|'rank'>[],occurrences:readonly MissionOccurrenceRecord[],selectedDay:string,scope:AnalysisScope):TwoDayAnalysis{
+  if(!planningDayWindow(selectedDay))throw new Error('תאריך הניתוח אינו תקין')
+  let firstDay=scope==='two'?shiftDay(selectedDay,-1):selectedDay,lastDay=selectedDay
+  if(scope==='all'){
+    let earliest=Infinity,latest=-Infinity
+    for(const slot of slots){
+      if(slot.cancelled||!(slot.memberName||slot.memberId))continue
+      const span=savedSlotSpan(slot)
+      if(span){earliest=Math.min(earliest,span.start);latest=Math.max(latest,span.end)}
+    }
+    if(Number.isFinite(earliest)&&Number.isFinite(latest)){
+      firstDay=operationalDay(earliest)
+      // The end is exclusive; include a partial carryover into the next day.
+      lastDay=operationalDay(latest-1)
+    }
+  }
+  const dates:string[]=[]
+  for(let day=firstDay;day<=lastDay;day=shiftDay(day,1))dates.push(day)
+  const dailyWindows=dates.map(day=>planningDayWindow(day)!)
+  const window={start:dailyWindows[0].start,end:dailyWindows.at(-1)!.end}
   const durationHours=(window.end-window.start)/HOUR
   const people=new Map(roster.map(p=>[p.name,{rank:p.rank,tasks:[] as AnalysisTask[],invalid:0}]))
   const occurrenceMap=new Map(occurrences.map(o=>[o.id,o]))
-  const rangeStart=shiftDay(firstDay,-1),rangeEnd=shiftDay(selectedDay,1)
+  const rangeStart=shiftDay(firstDay,-1),rangeEnd=shiftDay(lastDay,1)
   for(const slot of slots){
     const name=slot.memberName||slot.memberId
     if(slot.cancelled||!name)continue
@@ -144,7 +167,7 @@ export function analyzeTwoDays(slots:readonly ScheduleSlot[],roster:readonly Pic
     if(span&&!overlap(span,window))continue
     if(!span){
       const day=storedDay(slot)
-      if(/^\d{4}-\d{2}-\d{2}$/.test(day)&&(day<rangeStart||day>rangeEnd))continue
+      if(scope!=='all'&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&(day<rangeStart||day>rangeEnd))continue
     }
     const person=people.get(name)??{rank:null,tasks:[],invalid:0}
     people.set(name,person)
@@ -162,13 +185,13 @@ export function analyzeTwoDays(slots:readonly ScheduleSlot[],roster:readonly Pic
   }
   const rows:PersonAnalysis[]=[...people.entries()].map(([name,person])=>{
     const tasks=person.tasks.sort((a,b)=>a.start-b.start||a.end-b.end||a.name.localeCompare(b.name,'he'))
-    const totals48=totals(tasks,window),{flags,minGapHours}=personFlags(tasks,firstDay,selectedDay)
+    const period=totals(tasks,window),{flags,minGapHours}=personFlags(tasks,firstDay,lastDay)
     const unknownPolicies=tasks.filter(t=>!t.policy).length
     if(person.invalid)flags.push({kind:'unknown',message:person.invalid+' שיבוצים ללא טווח שעות תקין לא נכללו בחישוב'})
     if(unknownPolicies)flags.push({kind:'unknown',message:unknownPolicies+' שיבוצים ללא מדיניות מנוחה שמורה; לא ניתן לבדוק את מלוא דרישות המנוחה'})
-    const days=[first,second].map((span,i)=>{
+    const days=dailyWindows.map((span,i)=>{
       const t=totals(tasks,span)
-      return {day:i===0?firstDay:selectedDay,hours:t.assigned,unassignedHours:t.unassigned,restCompatibleHours:t.restCompatible,
+      return {day:dates[i],hours:t.assigned,unassignedHours:t.unassigned,restCompatibleHours:t.restCompatible,
         tasks:new Set(tasks.filter(task=>overlap(task,span)).map(task=>task.occurrence)).size}
     })
     const grouped=new Map<string,AnalysisTask[]>()
@@ -181,16 +204,16 @@ export function analyzeTwoDays(slots:readonly ScheduleSlot[],roster:readonly Pic
       name:group[0].name,count:new Set(group.map(t=>t.occurrence)).size,
       hours:hours(union(group,window)),restCompatible:group[0].restCompatible
     })).sort((a,b)=>b.hours-a.hours||a.name.localeCompare(b.name,'he'))
-    return {name,rank:person.rank,assignedHours:totals48.assigned,unassignedHours:totals48.unassigned,
-      restCompatibleHours:totals48.restCompatible,planningRestHours:totals48.planningRest,
-      occurrenceCount:new Set(tasks.map(t=>t.occurrence)).size,minGapHours,longestUnassignedHours:totals48.longest,
-      tasks,days,flags,invalidRows:person.invalid,unknownPolicies,workHours:totals48.work,effectiveRestHours:totals48.effectiveRest,restPeriods:totals48.restPeriods,byTask}
+    return {name,rank:person.rank,assignedHours:period.assigned,unassignedHours:period.unassigned,
+      restCompatibleHours:period.restCompatible,planningRestHours:period.planningRest,
+      occurrenceCount:new Set(tasks.map(t=>t.occurrence)).size,minGapHours,longestUnassignedHours:period.longest,
+      tasks,days,flags,invalidRows:person.invalid,unknownPolicies,workHours:period.work,effectiveRestHours:period.effectiveRest,restPeriods:period.restPeriods,byTask}
   })
   rows.sort((a,b)=>b.flags.length-a.flags.length||b.assignedHours-a.assignedHours||a.name.localeCompare(b.name,'he'))
   const assigned=rows.filter(row=>row.tasks.length),mean=(f:(p:PersonAnalysis)=>number)=>assigned.reduce((total,p)=>total+f(p),0)/assigned.length
-  return {firstDay,secondDay:selectedDay,...window,durationHours,people:rows,assignedPeople:assigned.length,
+  return {scope,firstDay,secondDay:lastDay,lastDay,dates,...window,durationHours,people:rows,assignedPeople:assigned.length,
     directoryWithoutWork:rows.filter(p=>!p.tasks.length&&!p.invalidRows).length,
-    dayCounts:[0,1].map(i=>rows.reduce((total,p)=>total+p.days[i].tasks,0)),
+    dayCounts:dates.map((_,i)=>rows.reduce((total,p)=>total+p.days[i].tasks,0)),
     invalidRows:rows.reduce((n,p)=>n+p.invalidRows,0),unknownPolicies:rows.reduce((n,p)=>n+p.unknownPolicies,0),
     averages:assigned.length?{assigned:mean(p=>p.assignedHours),unassigned:mean(p=>p.unassignedHours),restCompatible:mean(p=>p.restCompatibleHours),planningRest:mean(p=>p.planningRestHours),work:mean(p=>p.workHours),effectiveRest:mean(p=>p.effectiveRestHours),tasks:mean(p=>p.occurrenceCount)}:null}
 }
