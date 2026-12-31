@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DirectoryUser, MissionRecord, MissionOccurrenceRecord, ScheduleData } from '@shared/systemTypes.tsx'
-import { activePlanWindow, withinPlanWindow, validHistoricalOccurrenceRange, type ImportMode } from '@shared/plannedImportRules.ts'
+import { activePlanWindow, withinPlanWindow, validHistoricalOccurrenceRange, defaultImportMode, inferFuturePlanDay, type ImportMode } from '@shared/plannedImportRules.ts'
 import { planningDayWindow } from '@shared/planningWindow.ts'
 import { workState, importMissionsOnDay } from '@shared/historyImportRules.ts'
 import { personCandidates, importedTaskName, normalizeTaskName, commandBase } from '@shared/importMatching.ts'
@@ -47,8 +47,8 @@ function ImportRowTiming({row,range,busy,planned,onApply}:{row:Draft;range:Draft
 
 export function ScheduleImportEditor({people,missions,occurrences,day,onClose,onSaved}:{people:DirectoryUser[];missions:MissionRecord[];occurrences:MissionOccurrenceRecord[];day:string;onClose:()=>void;onSaved:(s:ScheduleData)=>void}){
   const today=localDateTime(new Date()).slice(0,10)
-  const [date,setDate]=useState(day>today?today:day)
-  const [mode,setMode]=useState<ImportMode>('history')
+  const [date,setDate]=useState(day)
+  const [mode,setMode]=useState<ImportMode>(()=>defaultImportMode(day,Date.now()))
   const planned=mode==='planned'
   const [advisoryReason,setAdvisoryReason]=useState('')
   const [historicalRanges,setHistoricalRanges]=useState<Record<string,DraftInterval>>({})
@@ -57,7 +57,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   const [validatedData,setValidatedData]=useState<ScheduleImportRow[]>([])
   const [addedMissions,setAddedMissions]=useState<MissionRecord[]>([])
   const allMissions=[...missions,...addedMissions]
-  const choices=(key:string,earlier=allowEarlier)=>importMissionsOnDay(allMissions,occurrences,key,today,!planned&&earlier,planned)
+  const choices=(key:string,earlier=allowEarlier,kind:ImportMode=mode)=>importMissionsOnDay(allMissions,occurrences,key,today,kind==='history'&&earlier,kind==='planned')
   const [rows,setRows]=useState<Draft[]>([])
   const [busy,setBusy]=useState(false)
   const [message,setMessage]=useState('')
@@ -99,7 +99,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
     const start=Date.parse(r.start),end=Date.parse(r.end)
     if(!Number.isFinite(start)||!Number.isFinite(end)||start>=end)reasons.push('טווח השעות אינו תקין')
     else if(planned&&!withinPlanWindow(activePlanWindow(date,Date.now()),start,end))reasons.push('השיבוץ אינו שייך ליום תכנון שטרם הסתיים')
-    else if(!planned&&start>Date.now())reasons.push('המשימה טרם התחילה — ייבוא היסטורי מוגבל לעבודה שכבר החלה')
+    else if(!planned&&start>Date.now())reasons.push('המשימה טרם התחילה — יש לעבור לקליטת שיבוץ מתוכנן ונעול')
     const range=mission?rangeFor(r):null
     if(mission&&!range)reasons.push('המשימה שנבחרה אינה תקפה ביום זה')
     if(range&&(r.start<range.start||r.end>range.end))reasons.push('השעות אינן בתוך טווח המשימה שנבחרה')
@@ -112,18 +112,48 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   const invalidateCell=(i:number)=>{const cell=grid.cells.find(c=>c.indices.includes(i));if(cell)setApprovedCells(old=>old.filter(key=>key!==cell.key))}
   function roleFor(row:Draft,missionId:string){return choices(row.day).find(m=>m.id===missionId)?.name??row.roleLabel}
   function suggestedNames(r:Draft){return r.person&&!r.memberId?personCandidates(people,r.person):[]}
-  function resolve(raw:DetectedRow,earlier=allowEarlier):Draft{
+  function resolve(raw:DetectedRow,earlier=allowEarlier,kind:ImportMode=mode):Draft{
     const match=unique(personCandidates(people,raw.person))
     const startDay=raw.start.slice(0,10)
-    const candidates=[...choices(startDay,earlier),...choices(shiftImportDay(startDay,-1),earlier)]
+    const candidates=[...choices(startDay,earlier,kind),...choices(shiftImportDay(startDay,-1),earlier,kind)]
     const roleLabel=expectedTask(raw)
     const matches=raw.explicitRole==='driver'?[]:missionMatches(candidates,roleLabel,raw.start,raw.end)
     const matchMission=unique(matches)
     // A unique named historical definition can be selected even if its current clocks differ.
-    const fallback=(!planned&&raw.explicitRole!=='driver'&&!matches.length)?unique(choices(startDay,earlier).filter(m=>normalizeTaskName(m.name)===normalizeTaskName(roleLabel))):undefined
+    const fallback=(kind==='history'&&raw.explicitRole!=='driver'&&!matches.length)?unique(choices(startDay,earlier,kind).filter(m=>normalizeTaskName(m.name)===normalizeTaskName(roleLabel))):undefined
     return {...raw,memberId:match?.name??'',missionId:matchMission?.mission.id??fallback?.id??'',day:matchMission?.day??startDay,roleLabel:matchMission?.mission.name??fallback?.name??roleLabel}
   }
-  function setDrafts(raw:DetectedRow[]){if(!raw.length||raw.length>400)throw new Error('יש להזין 1–400 שורות');setRows(raw.map(r=>resolve(r)));setHistoricalRanges({});setApprovedCells([]);setPreview(null);setChecked(false);setSelectedCell(null);setView('grid')}
+  const planDayFor=(raw:readonly DetectedRow[])=>inferFuturePlanDay(date,raw.map(r=>({start:Date.parse(r.start),end:Date.parse(r.end)})),Date.now())
+  function setDrafts(raw:DetectedRow[]){
+    if(!raw.length||raw.length>400)throw new Error('יש להזין 1–400 שורות')
+    const inferred=planDayFor(raw)
+    const now=Date.now(),window=activePlanWindow(date,now)
+    // An old dated spreadsheet loaded from today's screen should still remain a historical import.
+    const intervals=raw.map(r=>({start:Date.parse(r.start),end:Date.parse(r.end)})).filter(r=>Number.isFinite(r.start)&&Number.isFinite(r.end)&&r.start<r.end)
+    const oldFile=intervals.length>0&&intervals.every(r=>r.end<=now)&&intervals.some(r=>!withinPlanWindow(window,r.start,r.end))
+    const kind:ImportMode=inferred?'planned':oldFile?'history':mode
+    setMode(kind)
+    if(inferred)setDate(inferred)
+    else if(oldFile&&date>today)setDate(today)
+    setRows(raw.map(r=>resolve(r,allowEarlier,kind)));setHistoricalRanges({});setApprovedCells([]);setPreview(null);setChecked(false);setSelectedCell(null);setView('grid')
+  }
+  function changeMode(next:ImportMode){
+    if(next===mode)return
+    const inferred=next==='planned'?planDayFor(rows.filter(active)):undefined
+    if(next==='planned'&&!inferred&&!activePlanWindow(date,Date.now())){
+      if(rows.length){setMessage('יש לבחור יום תכנון שטרם הסתיים. שיבוצים בתאריך ישן מיועדים לתיעוד עבר.');return}
+      setDate(today)
+    }else if(inferred)setDate(inferred)
+    if(next==='history'&&date>today&&!rows.length)setDate(today)
+    setMode(next);setPreview(null);setChecked(false);setValidatedData([]);setApprovedCells([])
+    // Preserve edited identities and source times; only rematch missions unavailable in the new mode.
+    setRows(old=>old.map(r=>{
+      if(r.missionId&&choices(r.day,allowEarlier,next).some(m=>m.id===r.missionId))return r
+      const matched=resolve(r,allowEarlier,next)
+      return {...r,missionId:matched.missionId,day:matched.day,roleLabel:matched.roleLabel}
+    }))
+    setMessage(next==='planned'?'הטיוטה נשארה פתוחה. כל המשימות ייבדקו כשיבוצים מתוכננים, ללא אישור נוכחות.':'הטיוטה הועברה לתיעוד עבודה בפועל.')
+  }
   function change(i:number,patch:Partial<Draft>){invalidateCell(i);setRows(old=>old.map((r,j)=>j===i?{...r,...patch,...(patch.missionId?{roleLabel:roleFor(r,patch.missionId)}:{})}:r));setPreview(null);setChecked(false)}
   function changeTiming(i:number,interval:DraftInterval){
     const changed=retimeImportDraft(rows,i,interval)
@@ -260,10 +290,10 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       <div className="flex justify-between"><h2 className="text-xl font-bold">ייבוא שיבוצים</h2><button disabled={busy} onClick={onClose}>סגירה ×</button></div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
       <p className="text-sm">אפשר לטעון צילום של טבלה או Excel. יש לבחור את התאריך הראשון בתמונה. הזיהוי מתבצע בדפדפן; התמונה אינה נשלחת לשרת.</p>
-      <label>סוג ייבוא<select className={field} disabled={busy||rows.length>0} value={mode} onChange={ev=>{const next=ev.target.value as ImportMode;setMode(next);setAllowEarlier(false);setPreview(null);setChecked(false);if(next==='planned'&&!activePlanWindow(date,Date.now()))setDate(today);if(next==='history'&&date>today)setDate(today)}}><option value="history">תיעוד שיבוצים שבוצעו</option><option value="planned">קליטת שיבוץ מתוכנן ונעול</option></select></label>
-      <label>תאריך השיבוץ <input className={field} type="date" max={planned?undefined:today} value={date} onChange={e=>setDate(e.target.value)} disabled={busy||rows.length>0}/></label>
+      <label>סוג ייבוא<select className={field} disabled={busy} value={mode} onChange={ev=>changeMode(ev.target.value as ImportMode)}><option value="history">תיעוד שיבוצים שבוצעו</option><option value="planned">קליטת שיבוץ מתוכנן ונעול</option></select></label>
+      <label>תאריך השיבוץ <input className={field} type="date" max={planned?undefined:today} value={date} onChange={e=>{setDate(e.target.value);setMode(defaultImportMode(e.target.value,Date.now()));setPreview(null);setChecked(false)}} disabled={busy||rows.length>0}/></label>
       {!planned&&<label className="flex gap-2 text-sm"><input type="checkbox" checked={allowEarlier} disabled={busy} onChange={e=>{const enabled=e.target.checked;setAllowEarlier(enabled);setRows(old=>old.map(r=>{if(r.missionId&&choices(r.day,enabled).some(m=>m.id===r.missionId))return r;const matched=resolve(r,enabled);return {...r,missionId:matched.missionId,day:matched.day,roleLabel:matched.roleLabel}}));setApprovedCells([]);setPreview(null);setChecked(false)}}/> שימוש בתבניות הקיימות גם לתאריכים שלפני הגדרתן (יש לוודא שהן מתאימות לעבודה שבוצעה)</label>}
-      <p className="text-xs text-stone-600">הטבלה היומית מתחילה ב־05:00 ומסתיימת ב־05:00 למחרת. {planned?'כל השיבוצים יישמרו כתכנון נעול, ללא אימות נוכחות, כולל משימות אחרי חצות.':'משימה שכבר החלה אך טרם הסתיימה תירשם עם התחלה בפועל וסיום מתוכנן; אין אישור עבודה עתידית.'}</p>
+      <p className="text-xs text-stone-600">הטבלה היומית מתחילה ב־05:00 ומסתיימת ב־05:00 למחרת. {planned?'כל השיבוצים יישמרו כתכנון נעול, ללא אימות נוכחות, כולל משימות אחרי חצות. חריגות מכללי השיבוץ האוטומטי יוצגו כאזהרות; סתירות מבניות כמו חפיפה וקיבולת עדיין דורשות תיקון.':'משימה שכבר החלה אך טרם הסתיימה תירשם עם התחלה בפועל וסיום מתוכנן; אין אישור עבודה עתידית.'}</p>
       <button className="self-start rounded-lg border border-emerald-700 p-2 text-emerald-800" disabled={busy||rows.length>0} onClick={loadDefined}>פתיחת טבלה מהמשימות המוגדרות לתאריך</button>
       <input className={field} type="file" accept="image/*,.xlsx,.xls,.csv" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void fileInput(f);e.target.value=''}}/>
       <details><summary>הדבקת טבלה / פורמט Excel</summary><p className="text-xs">עמודות: תאריך, שעת התחלה, שעת סיום, משימה, שם. התאריך הוא יום ההתחלה בפועל (YYYY-MM-DD); שעת סיום מוקדמת או זהה מציינת את היום הבא. הפורמט הקודם עם תאריכים ושעות מלאים עדיין נתמך.</p><textarea className={field} rows={3} value={paste} onChange={e=>setPaste(e.target.value)} disabled={busy}/><button className={btn} disabled={busy} onClick={()=>{try{parseTable(paste.split(/\r?\n/).map(r=>r.split('\t')))}catch(e){setMessage(String(e))}}}>קליטת טבלה</button></details>
@@ -279,6 +309,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       {view==='grid'&&selected&&<section ref={cellEditor} className="rounded-xl border border-emerald-300 bg-emerald-50 p-3">
         <div className="flex justify-between"><h3 className="font-bold">{selected.task||'תא ללא שם'}</h3><button disabled={busy} onClick={()=>setSelectedCell(null)}>סגירה ×</button></div>
         <p dir="ltr" className="text-right text-sm">{selected.start.replace('T',' ')} – {selected.end.replace('T',' ')}</p>
+        {!planned&&selected.indices.some(i=>Date.parse(rows[i].start)>Date.now())&&<button type="button" className="mt-2 rounded-lg border border-emerald-700 bg-white p-2 text-emerald-800" disabled={busy} onClick={()=>changeMode('planned')}>קליטת כל הטיוטה כשיבוץ מתוכנן ונעול</button>}
         {!planned&&Date.parse(selected.end)>Date.now()&&<p className="text-sm text-amber-800">שעת סיום מתוכננת בלבד</p>}
         <label className="text-sm">שינוי משימה לכל התא (מחליף גם חלוקת תפקידים)
           <select className={field} disabled={busy} value="" onChange={e=>{if(e.target.value)cellMission(selected.indices,e.target.value)}}>
@@ -302,6 +333,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
               ההגדרה תישמר רק לאחר אישור מפורש. לא יישמרו שיבוצים בשלב זה.
             </label>}
             {rows[i].reviewNote&&<button className="col-span-3 rounded border border-amber-500 bg-white p-1 text-xs" disabled={busy} onClick={()=>change(i,{reviewNote:undefined})}>בדקתי את הטקסט והשעות בשורה זו</button>}
+            {preview?.rows[resultIndices.indexOf(i)]?.warning&&<p className="col-span-3 text-xs text-amber-900">אזהרה: {preview.rows[resultIndices.indexOf(i)].warning}</p>}
             {preview?.rows[resultIndices.indexOf(i)]?.message&&<p className="col-span-3 text-xs">{preview.rows[resultIndices.indexOf(i)].message}</p>}
           </>}
         </div>)}
@@ -323,13 +355,14 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       <datalist id="import-people">{people.map(p=><option key={p.name} value={p.name}/>)}</datalist>
       <button className="self-start rounded-lg border p-2" disabled={busy||rows.length>=400} onClick={()=>{setRows(old=>[...old,{task:'',person:'',start:date+'T08:00',end:date+'T12:00',day:date,missionId:'',memberId:''}]);setPreview(null);setChecked(false);setView('list')}}>+ שורה</button>
       {preview&&<div className="rounded-lg bg-emerald-50 p-2 text-sm">
+        {!!preview.rows.some(r=>r.warning)&&<div className="rounded border border-amber-400 bg-amber-50 p-2 text-amber-900"><p className="font-semibold">אזהרות תכנון — לא חוסמות ייבוא של שיבוץ שהוכן מראש</p><ul className="list-disc pr-5">{preview.rows.filter(r=>r.warning).map(r=><li key={r.index}>{rows[resultIndices[r.index]]?.memberId} · {rows[resultIndices[r.index]]?.roleLabel||rows[resultIndices[r.index]]?.task}: {r.warning}</li>)}</ul></div>}
         <p>חדש: {preview.rows.filter(r=>r.action==='create').length} · {planned?'נעילת קיים':'אימות קיים'}: {preview.rows.filter(r=>r.action==='confirm').length} · {planned?'כבר נעול':'כבר מתועד'}: {preview.rows.filter(r=>r.action==='duplicate').length} · שגיאות: {preview.rows.filter(r=>r.action==='error').length}</p>
         {validatedData.some(r=>r.inProgress)&&<p>מתוכם {validatedData.filter(r=>r.inProgress).length} בעיצומם — שעת הסיום אינה מסומנת כעבודה שבוצעה.</p>}
       </div>}
       </div>
       <div className="shrink-0 flex flex-col gap-2 border-t border-emerald-200 bg-white pt-2">
-      {planned&&<label className="text-xs">נימוק להחרגה ממנוחה שאינה מחייבת (רק במידת הצורך)<input className={field} disabled={busy} value={advisoryReason} maxLength={500} onChange={ev=>{setAdvisoryReason(ev.target.value);setPreview(null);setChecked(false)}}/></label>}
-      <label className="flex gap-2 text-xs"><input type="checkbox" disabled={busy||!preview||reviewIndices.size>0||preview.rows.some(r=>r.action==='error')} checked={checked} onChange={e=>setChecked(e.target.checked)}/> {planned?'אישרתי שזהו השיבוץ המתוכנן. יש לשמור אותו נעול ללא אימות עבודה בפועל.':'אישרתי את השעות שבוצעו בפועל. בשיבוצים בעיצומם אישרתי את ההתחלה בלבד ואת שעת הסיום המתוכננת.'}</label>
+      {planned&&<label className="text-xs">הערה לתיעוד חריגה בתכנון החיצוני (לא חובה)<input className={field} disabled={busy} value={advisoryReason} maxLength={500} onChange={ev=>{setAdvisoryReason(ev.target.value);setPreview(null);setChecked(false)}}/></label>}
+      <label className="flex gap-2 text-xs"><input type="checkbox" disabled={busy||!preview||reviewIndices.size>0||preview.rows.some(r=>r.action==='error')} checked={checked} onChange={e=>setChecked(e.target.checked)}/> {planned?'אישרתי שזהו שיבוץ שהוכן מראש, סקרתי את האזהרות, ויש לשמור אותו נעול ללא אימות עבודה בפועל.':'אישרתי את השעות שבוצעו בפועל. בשיבוצים בעיצומם אישרתי את ההתחלה בלבד ואת שעת הסיום המתוכננת.'}</label>
       <div className="flex gap-2"><button className={btn} disabled={busy||!rows.some(active)} onClick={()=>void submit(false)}>בדיקת ייבוא</button><button className={btn} disabled={busy||!checked||!preview||reviewIndices.size>0||preview.rows.some(r=>r.action==='error')} onClick={()=>void submit(true)}>אישור ושמירת כל השיבוצים</button></div>
       </div>
     </div></div>

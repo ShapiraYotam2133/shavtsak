@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Default active/future operational-day imports to locked planning, automatically switch a loaded single-day roster with future shifts, and permit changing import mode without losing edited names. Treat planner-policy violations of externally prepared rosters as explicit warnings while retaining structural validation.
+
 - Import a prepared operational-day roster as locked planned assignments, including next-calendar-day shifts, without confirming actual attendance. Validate future starts against the whole staged roster.
 - Explicitly preserve differing historical occurrence clocks without modifying the recurring template or existing saved work.
 

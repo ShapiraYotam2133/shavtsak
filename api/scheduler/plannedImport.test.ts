@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {activePlanWindow,withinPlanWindow,plannedAssignmentFlags,validHistoricalOccurrenceRange} from '../../shared/plannedImportRules.ts';
+import {activePlanWindow,withinPlanWindow,plannedAssignmentFlags,validHistoricalOccurrenceRange,defaultImportMode,inferFuturePlanDay,isPreparedRosterWarning} from '../../shared/plannedImportRules.ts';
 import {Scheduler} from './scheduler.ts';
 import {makeAssignmentTimeline} from './assignmentTimeline.ts';
 import type {SchedulerInput,SchedulerJob} from './types.ts';
@@ -39,4 +39,22 @@ test('the next day scheduler preserves imported planned coverage and honors its 
   assert.equal(result.assignments[0].jobId,'next');
   assert.equal(result.assignments[0].memberId,'B');
   assert.equal(input.doneAssignments[0].done,false);
+});
+
+test('today, overnight and future default to planned import; ended days stay historical',()=>{
+  assert.equal(defaultImportMode(day,time(day,'06:00')),'planned');
+  assert.equal(defaultImportMode(day,time(next,'04:00')),'planned');
+  assert.equal(defaultImportMode(day,time(next,'05:00')),'history');
+  assert.equal(defaultImportMode(next,time(day,'06:00')),'planned');
+});
+test('a loaded roster with future work automatically becomes a single operational-day plan',()=>{
+  const roster=[{start:time(day,'05:00'),end:time(day,'09:00')},{start:time(day,'09:00'),end:time(day,'13:00')},{start:time(next,'01:00'),end:time(next,'05:00')}];
+  assert.equal(inferFuturePlanDay(day,roster,time(day,'06:00')),day);
+  assert.equal(inferFuturePlanDay('2026-12-30',roster,time(day,'06:00')),day);
+  assert.equal(inferFuturePlanDay(day,roster,time(next,'06:00')),undefined);
+  assert.equal(inferFuturePlanDay(day,[...roster,{start:time(next,'09:00'),end:time(next,'13:00')}],time(day,'06:00')),undefined);
+});
+test('prepared roster rule conflicts are warnings but structural conflicts stay fatal',()=>{
+  for(const code of ['not_eligible','rest_required','rest_advisory'])assert.equal(isPreparedRosterWarning(code),true);
+  for(const code of ['overlap','mission_full','mission_day','bad_time','user_missing','history_protected'])assert.equal(isPreparedRosterWarning(code),false);
 });

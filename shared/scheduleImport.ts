@@ -11,6 +11,7 @@ export type ImportRowResult = {
   index: number
   action: 'create' | 'duplicate' | 'confirm' | 'error'
   message: string
+  warning?: string
 }
 export type ScheduleImportResult = { rows: ImportRowResult[]; saved: boolean }
 

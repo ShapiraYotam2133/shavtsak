@@ -5,7 +5,7 @@ import { Missions } from '../db/missions.ts';
 import { Users } from '../db/users.ts';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
 import { rankLevels, dateToDayKey } from '../globals.ts';
-import { activePlanWindow, withinPlanWindow, plannedAssignmentFlags, validHistoricalOccurrenceRange } from '../../shared/plannedImportRules.ts';
+import { activePlanWindow, withinPlanWindow, plannedAssignmentFlags, validHistoricalOccurrenceRange, isPreparedRosterWarning } from '../../shared/plannedImportRules.ts';
 import { confirmationAction, historicalDateAllowed, workState } from '../../shared/historyImportRules.ts';
 import { RANKS, scheduledDays } from '../../shared/systemTypes.tsx';
 import { AssignmentEditError } from './assigmentManager.ts';
@@ -288,7 +288,13 @@ export async function importCompletedAssignments(input: unknown, apply: boolean,
         try{
           const reason=validate(ctx,storedJobForOccurrence(occurrence),occurrence.day,row.memberId,span,advisoryReason,String(row._id));
           if(reason)row.overrideReason=reason;
-        }catch(e){results[index]={index,action:'error',message:e instanceof AssignmentEditError?e.message:'בדיקת התאמה נכשלה'};}
+        }catch(e){
+          if(e instanceof AssignmentEditError&&isPreparedRosterWarning(e.code)){
+            results[index]={...results[index],warning:e.message};
+            // Persist the fact that the external roster was accepted despite this warning.
+            row.overrideReason=['ייבוא תכנון חיצוני מאושר',e.message,advisoryReason].filter(Boolean).join(' — ');
+          }else results[index]={index,action:'error',message:e instanceof AssignmentEditError?e.message:'בדיקת התאמה נכשלה'};
+        }
       }
       if(!apply||results.some(r=>r.action==='error'))return {rows:results,saved:false};
       if(pending.length)await MissionOccurrences.insertMany(pending,{session});
