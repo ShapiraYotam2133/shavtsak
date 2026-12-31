@@ -7,6 +7,7 @@ import { WEEKDAYS, type MissionRecord, type Weekday } from '../../shared/systemT
 export type MissionDocument = {
   name: string
   jobId: string
+  oneOff?: boolean
   startDate: string
   endDate: string
   stoppedAt?: Date
@@ -49,6 +50,7 @@ export class Mission {
   readonly id: string;
   readonly name: string;
   readonly jobId: string;
+  readonly oneOff: boolean;
   readonly startDate: string;
   readonly endDate: string;
   readonly weekdays: Weekday[];
@@ -71,6 +73,7 @@ export class Mission {
       _id?: unknown
       name?: unknown
       jobId?: unknown
+      oneOff?: unknown
       startDate?: unknown
       endDate?: unknown
       weekdays?: unknown
@@ -91,10 +94,13 @@ export class Mission {
     if (typeof data.name !== 'string' || data.name.trim() === '') throw new TypeError('mission is invalid');
     if (typeof data.jobId !== 'string' || data.jobId.trim() === '') throw new TypeError('mission is invalid');
     if (!this.isDate(data.startDate) || !this.isDate(data.endDate) || data.endDate < data.startDate) throw new TypeError('mission is invalid');
+    if(data.oneOff!==undefined&&typeof data.oneOff!=='boolean')throw new TypeError('Invalid one-off mission');
+    this.oneOff=data.oneOff===true;
     const days = data.weekdays;
     if (!Array.isArray(days) || days.length === 0 || days.some((day) => !this.isWeekday(day))) throw new TypeError('mission is invalid');
     const weekdays = WEEKDAYS.filter((day) => days.includes(day));
     if (weekdays.length !== new Set(days).size) throw new TypeError('mission is invalid');
+    if(this.oneOff&&(data.startDate!==data.endDate||weekdays.length!==1||weekdays[0]!==new Date(data.startDate+'T12:00').getDay()))throw new TypeError('One-off mission must match exactly one calendar day');
     const counts = memberCounts(data);
     if (!counts) throw new TypeError('mission is invalid');
     if (!this.isClock(data.startHour) || !this.isClock(data.endHour)) throw new TypeError('mission is invalid');
@@ -129,6 +135,7 @@ export class Mission {
     return {
       name: this.name,
       jobId: this.jobId,
+      oneOff: this.oneOff,
       startDate: this.startDate,
       endDate: this.endDate,
       weekdays: this.weekdays,
@@ -152,6 +159,7 @@ export class Mission {
       id: String(id),
       name: this.name,
       jobId: this.jobId,
+      oneOff: this.oneOff,
       startDate: this.startDate,
       endDate: this.endDate,
       weekdays: this.weekdays,
@@ -185,7 +193,7 @@ export class Mission {
 
   private isClock(value: unknown): value is string {
     if (typeof value !== 'string' || !/^([01]\d|2[0-3]):([0-5]\d)$/.test(value)) return false;
-    return Mission.quarterMinutes.has(Number(value.slice(3)));
+    return this.oneOff || Mission.quarterMinutes.has(Number(value.slice(3)));
   }
 
   private isDate(value: unknown): value is string {
@@ -199,6 +207,7 @@ export class Mission {
 const missions = new Schema<MissionDocument>({
   name: { type: String, required: true },
   jobId: { type: String, required: true },
+  oneOff: { type: Boolean, default: false },
   startDate: { type: String, required: true },
   endDate: { type: String, required: true },
   stoppedAt: {type:Date},
@@ -224,3 +233,4 @@ const missions = new Schema<MissionDocument>({
 }, { collection: 'missions' });
 
 export const Missions = model<MissionDocument>('Missions', missions);
+

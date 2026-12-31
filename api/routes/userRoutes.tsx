@@ -7,6 +7,7 @@ import mongoose from 'mongoose';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
 import { Users, type UserDocuments, type UserDocument } from '../db/users.ts';
 import { sendError } from '../globals.ts';
+import { normalizePersonAliases } from '../../shared/importMatching.ts';
 import { attendanceMinutes } from '../../shared/attendance.ts';
 import { type DirectoryUser, type LaterStatus } from '../../shared/systemTypes.tsx';
 
@@ -26,6 +27,7 @@ const toDirectory = async (user: UserDocuments): Promise<DirectoryUser> => {
 
   return {
     name: user.name,
+    aliases: user.aliases ?? [],
     authenticationId: '',
     rank: user.rank ?? null,
     rankColor: user.rank ? colors.get(user.rank) ?? null : null,
@@ -89,7 +91,10 @@ router.post('/', async (req, res) => {
     const qualifications = req.body?.qualifications ?? [];
 
     // Create the user
-    const created = await Users.create({ name, rank, qualifications });
+    let aliases: string[];
+    try { aliases=normalizePersonAliases(req.body?.aliases??[]); }
+    catch { return sendError(res,400,'bad_aliases','יש להזין עד 50 כינויים, כל אחד עד 100 תווים'); }
+    const created = await Users.create({ name, rank, qualifications, aliases });
 
     res.status(201).json(await toDirectory(created as UserDocuments));
   } catch (error) {
@@ -116,10 +121,13 @@ router.put('/:name', async (req, res) => {
     // Read qualifications
     const qualifications = req.body?.qualifications ?? [];
 
+    let aliases: string[]|undefined;
+    try { if(req.body?.aliases!==undefined)aliases=normalizePersonAliases(req.body.aliases); }
+    catch { return sendError(res,400,'bad_aliases','יש להזין עד 50 כינויים, כל אחד עד 100 תווים'); }
     // Update the user
     const updatedUser = await Users.findOneAndUpdate(
       { name: currentName },
-      { name: changeName, rank, qualifications },
+      { name: changeName, rank, qualifications, ...(aliases===undefined?{}:{aliases}) },
       { returnDocument: 'after', runValidators: true },
     ).lean();
 
@@ -136,6 +144,31 @@ router.put('/:name', async (req, res) => {
     console.error(error);
     sendError(res, 500, 'user_failed', 'עדכון המשתמש נכשל');
   }
+});
+
+// Add a nickname without rewriting a user's rank, qualifications, or attendance.
+router.post('/:name/aliases',async(req,res)=>{
+  try{
+    const name=decodeURIComponent(req.params.name??'');
+    let alias:string;
+    try{
+      const list=normalizePersonAliases([req.body?.alias]);
+      if(list.length!==1)throw new Error('empty alias');
+      alias=list[0];
+    }catch{return sendError(res,400,'bad_aliases','יש להזין כינוי תקין (עד 100 תווים)');}
+    const user=await Users.findOne({name}).lean();
+    if(!user)return sendError(res,404,'user_missing','המשתמש אינו קיים');
+    let aliases:string[];
+    try{aliases=normalizePersonAliases([...(user.aliases??[]),alias]);}
+    catch{return sendError(res,400,'bad_aliases','ניתן לשמור עד 50 כינויים');}
+    // Reject a concurrent change instead of overwriting a different edit.
+    const updated=await Users.findOneAndUpdate(
+      {name,aliases:user.aliases??{$exists:false}},
+      {$set:{aliases}},{returnDocument:'after',runValidators:true}
+    ).lean();
+    if(!updated)return sendError(res,409,'user_changed','רשימת הכינויים השתנתה. יש לרענן ולנסות שוב.');
+    res.json(await toDirectory(updated as UserDocuments));
+  }catch(error){console.error(error);sendError(res,500,'user_failed','שמירת הכינוי נכשלה');}
 });
 
 // Delete a user and the assignments that point at them.
@@ -518,4 +551,5 @@ function readImportRows(
 
 
 export default router;
+
 

@@ -76,6 +76,7 @@ export function UserCard({
           </div>
           <span className={todayClass(person.status)}>{person.status === 'go' || person.status === 'return' ? `${TODAY_LABEL[person.status]} ${attendanceClock(person.statusHours) ?? 'שעה חסרה'}` : TODAY_LABEL[person.status]}</span>
         </div>
+        {!!person.aliases?.length&&<p className="m-0 text-xs text-emerald-800">כינויים: {person.aliases.join(', ')}</p>}
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {person.qualifications.length > 0 ? person.qualifications.map((item) => (
             <span key={item} className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-xs text-emerald-900">{item}</span>
@@ -91,4 +92,5 @@ export function UserCard({
     </li>
   )
 }
+
 

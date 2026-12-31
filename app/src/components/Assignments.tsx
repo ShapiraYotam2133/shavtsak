@@ -992,7 +992,7 @@ export function Assignments() {
         })}
       </aside>
 
-      {editor === 'import' && <ScheduleImportEditor people={people} missions={templates} occurrences={occurrences} day={selectedDay} onClose={closeEditor} onSaved={s=>{applySchedule(s);setNotice({text:'שיבוצים יובאו בהצלחה',tone:'ok'})}}/>}
+      {editor === 'import' && <ScheduleImportEditor people={people} missions={templates} occurrences={occurrences} day={selectedDay} onClose={closeEditor} onPersonUpdated={person=>setPeople(old=>old.map(p=>p.name===person.name?person:p))} onMissionCreated={mission=>setJobs(old=>[...old.filter(m=>m.id!==mission.id),mission])} onSaved={s=>{applySchedule(s);setNotice({text:'שיבוצים יובאו בהצלחה',tone:'ok'})}}/>}
       {editor === 'liveSelect' && (
         <PopupComponent title="בחירת משימה" onClose={closeEditor}>
           <div className="flex flex-col gap-2">{dayMissions.map(mission=>(
@@ -1210,6 +1210,7 @@ export function Assignments() {
     </div>
   )
 }
+
 
 
 

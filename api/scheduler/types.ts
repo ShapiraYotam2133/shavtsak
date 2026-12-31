@@ -89,6 +89,7 @@ export type StoredJob = {
   _id: unknown
   name: string
   jobId?: string
+  oneOff?: boolean
   startDate?: string
   endDate?: string
   stoppedAt?: Date | string
@@ -148,4 +149,5 @@ export type EditContext = {
   assignments: StoredAssignment[]
   rankIds: Map<string, number>
 };
+
 

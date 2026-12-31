@@ -9,10 +9,13 @@ import { retimeImportDraft, validImportInterval, type DraftInterval } from '@sha
 import { readFirstSheet } from '@shared/excelFuncs.ts'
 import type { ScheduleImportRow, ScheduleImportResult } from '@shared/scheduleImport.ts'
 import { request } from '../../services/api.ts'
+import { addUserAlias } from '../../services/userService.tsx'
 import { getSchedule } from '../../services/scheduleService.tsx'
 import { readScheduleImage, type DetectedRow } from './scheduleImage.ts'
 import { makeImportGrid, missionInterval, missionMatches, localDateTime, shiftImportDay } from './scheduleImportGrid.ts'
 import { ScheduleImportGrid } from './ScheduleImportGrid.tsx'
+import { OneOffMissionForm, type OneOffDetails } from './OneOffMissionForm.tsx'
+import { oneOffMissionTiming } from '@shared/oneOffMission.ts'
 
 type Draft = DetectedRow & { missionId:string; memberId:string; day:string; roleLabel?:string }
 const field='w-full rounded-lg border border-emerald-200 bg-white p-2 text-sm'
@@ -45,7 +48,7 @@ function ImportRowTiming({row,range,busy,planned,onApply}:{row:Draft;range:Draft
   </div>
 }
 
-export function ScheduleImportEditor({people,missions,occurrences,day,onClose,onSaved}:{people:DirectoryUser[];missions:MissionRecord[];occurrences:MissionOccurrenceRecord[];day:string;onClose:()=>void;onSaved:(s:ScheduleData)=>void}){
+export function ScheduleImportEditor({people,missions,occurrences,day,onClose,onSaved,onPersonUpdated,onMissionCreated}:{people:DirectoryUser[];missions:MissionRecord[];occurrences:MissionOccurrenceRecord[];day:string;onClose:()=>void;onSaved:(s:ScheduleData)=>void;onPersonUpdated:(p:DirectoryUser)=>void;onMissionCreated:(m:MissionRecord)=>void}){
   const today=localDateTime(new Date()).slice(0,10)
   const [date,setDate]=useState(day)
   const [mode,setMode]=useState<ImportMode>(()=>defaultImportMode(day,Date.now()))
@@ -55,8 +58,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   const occurrenceKeyFor=(row:Draft)=>JSON.stringify([row.missionId,row.day])
   const [allowEarlier,setAllowEarlier]=useState(false)
   const [validatedData,setValidatedData]=useState<ScheduleImportRow[]>([])
-  const [addedMissions,setAddedMissions]=useState<MissionRecord[]>([])
-  const allMissions=[...missions,...addedMissions]
+  const allMissions=missions
   const choices=(key:string,earlier=allowEarlier,kind:ImportMode=mode)=>importMissionsOnDay(allMissions,occurrences,key,today,kind==='history'&&earlier,kind==='planned')
   const [rows,setRows]=useState<Draft[]>([])
   const [busy,setBusy]=useState(false)
@@ -88,7 +90,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       const candidates=[...choices(r.day),...choices(shiftImportDay(r.day,-1))]
       const matches=missionMatches(candidates,expected,r.start,r.end)
       if(!key)reasons.push('יש לבחור משימה')
-      else if(!nameMatches)reasons.push('לא קיימת הגדרה בשם "'+expected+'". יש להגדיר משימה נפרדת בניהול משימות'+(base?' (לא לשייך למשימת הצוות הרגילה)':''))
+      else if(!nameMatches)reasons.push('לא קיימת הגדרה בשם "'+expected+'". אפשר להגדיר כאן משימה חד-פעמית'+(base?' (לא לשייך למשימת הצוות הרגילה)':''))
       else if(matches.length>1)reasons.push('נמצאו כמה הגדרות מתאימות ל"'+expected+'"; יש לבחור את המופע הנכון')
       else if(matches.length===1)reasons.push('נמצאה הגדרה מתאימה ל"'+expected+'"; יש לבחור אותה ביום המשימה המתאים')
       else if(candidates.some(m=>normalizeTaskName(m.name)===key))reasons.push('קיימת הגדרה ל"'+expected+'" אך שעותיה אינן מכסות את השיבוץ; יש לבדוק את השעות ואת יום המשימה')
@@ -111,7 +113,32 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   const nextReview=()=>{const cell=grid.cells.find(c=>c.indices.some(i=>reviewIndices.has(i)));if(cell){setView('grid');setSelectedCell(cell.key);cellEditor.current?.scrollIntoView({block:'nearest'})}else setView('list')}
   const invalidateCell=(i:number)=>{const cell=grid.cells.find(c=>c.indices.includes(i));if(cell)setApprovedCells(old=>old.filter(key=>key!==cell.key))}
   function roleFor(row:Draft,missionId:string){return choices(row.day).find(m=>m.id===missionId)?.name??row.roleLabel}
-  function suggestedNames(r:Draft){return r.person&&!r.memberId?personCandidates(people,r.person):[]}
+  function suggestedNames(r:Draft){return r.memberId&&!people.some(p=>p.name===r.memberId)?personCandidates(people,r.memberId):r.person&&!r.memberId?personCandidates(people,r.person):[]}
+  function resolveTypedName(i:number,value:string){
+    if(people.some(p=>p.name===value))return
+    const match=unique(personCandidates(people,value))
+    if(match)change(i,{memberId:match.name})
+  }
+  function canSaveAlias(row:Draft){
+    return !row.excluded&&Boolean(row.person.trim())&&row.person.length<=100&&people.some(p=>p.name===row.memberId)&&personCandidates(people,row.person).length===0
+  }
+  async function saveAlias(i:number){
+    const row=rows[i]
+    if(!canSaveAlias(row)||!window.confirm('לשמור את "'+row.person+'" ככינוי של '+row.memberId+'?'))return
+    setBusy(true);setMessage('')
+    try{
+      const updated=await addUserAlias(row.memberId,row.person)
+      onPersonUpdated(updated)
+      const nextPeople=people.map(p=>p.name===updated.name?updated:p)
+      setRows(old=>old.map(r=>{
+        if(r.excluded||r.memberId)return r
+        const match=unique(personCandidates(nextPeople,r.person))
+        return match?.name===updated.name?{...r,memberId:match.name}:r
+      }))
+      setApprovedCells([]);setPreview(null);setChecked(false)
+      setMessage('הכינוי נשמר וזיהויים ייחודיים נוספים מולאו בטיוטה.')
+    }catch(e){setMessage(e instanceof Error?e.message:'שמירת הכינוי נכשלה')}finally{setBusy(false)}
+  }
   function resolve(raw:DetectedRow,earlier=allowEarlier,kind:ImportMode=mode):Draft{
     const match=unique(personCandidates(people,raw.person))
     const startDay=raw.start.slice(0,10)
@@ -208,46 +235,52 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
   function cellMission(indices:number[],missionId:string){
     invalidateCell(indices[0]);setRows(old=>old.map((row,i)=>indices.includes(i)&&!row.excluded?{...row,missionId,roleLabel:roleFor(row,missionId)}:row));setPreview(null);setChecked(false)
   }
-  // A missing historical role may be defined for one day only, using a commander template
-  // selected by the operator. Never alter an existing definition or bypass a cancelled occurrence.
-  function historicalTemplates(row:Draft){
-    const task=expectedTask(row), key=normalizeTaskName(task), startDay=row.start.slice(0,10)
-    if(!commandBase(task)||!validImportInterval(row.start,row.end)||(!planned&&Date.parse(row.start)>Date.now())||(planned&&!withinPlanWindow(activePlanWindow(date,Date.now()),Date.parse(row.start),Date.parse(row.end)))||Date.parse(row.end)-Date.parse(row.start)>86400000)return []
-    const days=[startDay,shiftImportDay(startDay,-1)]
-    if(occurrences.some(o=>days.includes(o.day)&&o.cancelled&&normalizeTaskName(o.name)===key))return []
-    const available=days.flatMap(d=>choices(d,true))
-    if(missionMatches(available,task,row.start,row.end).length)return []
-    // A different overlapping shift with this name must be resolved rather than duplicated.
-    if(days.some(d=>choices(d,true).some(m=>{const range=missionInterval(m,d);return normalizeTaskName(m.name)===key&&range&&range.start<row.end&&range.end>row.start})))return []
-    return allMissions.filter(m=>Boolean(commandBase(m.name)))
+  // Only create when the import's dates/clock interval can be represented exactly.
+  // An existing overlapping definition (including cancelled snapshots) must be resolved, not duplicated.
+  function canCreateOneOff(row:Draft){
+    const task=expectedTask(row),key=normalizeTaskName(task),timing=oneOffMissionTiming(row.start,row.end)
+    if(!row.excluded&&!row.missionId&&timing&&(!planned?Date.parse(row.start)<=Date.now():withinPlanWindow(activePlanWindow(date,Date.now()),Date.parse(row.start),Date.parse(row.end)))){
+      const days=[timing.startDate,shiftImportDay(timing.startDate,-1),shiftImportDay(timing.startDate,1)]
+      if(occurrences.some(o=>days.includes(o.day)&&o.cancelled&&normalizeTaskName(o.name)===key))return false
+      if(key&&days.some(d=>choices(d,!planned).some(m=>{const range=missionInterval(m,d);return normalizeTaskName(m.name)===key&&range&&range.start<row.end&&range.end>row.start})))return false
+      return true
+    }
+    return false
   }
-  async function createHistoricalRole(i:number,templateId:string){
-    const row=rows[i], template=historicalTemplates(row).find(m=>m.id===templateId)
-    if(!template)return
-    const task=expectedTask(row), key=normalizeTaskName(task), startDay=row.start.slice(0,10)
-    const sameRole=normalizeTaskName(template.name)===key
-    const name=sameRole?template.name:task
-    if(!window.confirm('ליצור הגדרה חד-פעמית של "'+name+'" לתאריך '+startDay+' בשעות שבטיוטה? הקיבולת, הדרגות וההכשרות יועתקו מהתבנית "'+template.name+'". הגדרת המשימה תישמר מיד; השיבוצים יישמרו רק לאחר אישור נפרד.'))return
+  function oneOffGroup(row:Draft){
+    const key=normalizeTaskName(expectedTask(row))
+    return rows.filter(r=>!r.excluded&&!r.missionId&&r.start===row.start&&r.end===row.end&&normalizeTaskName(expectedTask(r))===key&&active(r))
+  }
+  function oneOffTemplates(row:Draft){
+    const command=Boolean(commandBase(expectedTask(row)))
+    return allMissions.filter(m=>Boolean(commandBase(m.name))===command)
+  }
+  async function createOneOff(i:number,details:OneOffDetails){
+    const row=rows[i],timing=oneOffMissionTiming(row.start,row.end)
+    if(!timing||!canCreateOneOff(row))return
+    const sourceKey=normalizeTaskName(expectedTask(row)),key=normalizeTaskName(details.name),startDay=timing.startDate
+    if(commandBase(expectedTask(row))&&!commandBase(details.name)){setMessage('יש לשמור תפקיד מפקד כמשימה נפרדת.');return}
+    if(!key){setMessage('יש להזין שם משימה.');return}
+    if(!window.confirm('ליצור משימה חד-פעמית של "'+details.name+'" בשעות שבטיוטה, עם '+details.maxMembers+' מקומות? הגדרת המשימה תישמר מיד; השיבוצים יישמרו לאחר אישור נפרד.'))return
     setBusy(true);setMessage('')
     try{
       const fresh=await request<MissionRecord[]>('/missions')
-      const days=[startDay,shiftImportDay(startDay,-1)]
-      if(days.some(d=>importMissionsOnDay(fresh,occurrences,d,today,!planned,planned).some(m=>{
+      const days=[startDay,shiftImportDay(startDay,-1),shiftImportDay(startDay,1)]
+      if(occurrences.some(o=>days.includes(o.day)&&o.cancelled&&normalizeTaskName(o.name)===key)||days.some(d=>importMissionsOnDay(fresh,occurrences,d,today,!planned,planned).some(m=>{
         const range=missionInterval(m,d)
         return normalizeTaskName(m.name)===key&&range&&range.start<row.end&&range.end>row.start
-      })))throw new Error('כבר קיימת הגדרה חופפת לתפקיד זה. יש לרענן את המשימות ולבדוק שימוש בתבנית היסטורית.')
-      const created=await request<MissionRecord>('/missions',{method:'POST',body:JSON.stringify({
-        name,...(sameRole?{jobId:template.jobId}:{}),startDate:startDay,endDate:startDay,
-        weekdays:[new Date(startDay+'T12:00').getDay()],startHour:row.start.slice(11,16),endHour:row.end.slice(11,16),
-        minMembers:template.minMembers,maxMembers:template.maxMembers,minRank:template.minRank,maxRank:template.maxRank,
-        qualifications:template.qualifications,requireBreak:template.requireBreak,restBeforeHours:template.restBeforeHours,
-        restAfterHours:template.restAfterHours,restAdvisory:template.restAdvisory,preferLastPatrol:template.preferLastPatrol
-      })})
-      setAddedMissions(old=>[...old,created])
-      setRows(old=>old.map(r=>!r.excluded&&normalizeTaskName(expectedTask(r))===key&&r.start===row.start&&r.end===row.end?{...r,missionId:created.id,day:startDay,roleLabel:created.name}:r))
+      })))throw new Error('כבר קיימת הגדרה חופפת למשימה זו. יש לרענן את המשימות ולבדוק אותה.')
+      const created=await request<MissionRecord>('/missions',{method:'POST',body:JSON.stringify({...details,...timing,oneOff:true})})
+      onMissionCreated(created)
+      setRows(old=>old.map((r,j)=>!r.excluded&&!r.missionId&&normalizeTaskName(expectedTask(r))===sourceKey&&r.start===row.start&&r.end===row.end&&(j===i||active(r))?{...r,missionId:created.id,day:startDay,roleLabel:created.name}:r))
       setApprovedCells([]);setPreview(null);setChecked(false)
       setMessage('הוגדרה משימה חד-פעמית. יש לבצע בדיקת ייבוא ולאשר את השיבוצים בנפרד.')
     }catch(err){setMessage(err instanceof Error?err.message:'יצירת המשימה נכשלה')}finally{setBusy(false)}
+  }
+  function oneOffForm(i:number){
+    const row=rows[i]
+    if(!canCreateOneOff(row))return null
+    return <OneOffMissionForm key={JSON.stringify([i,row.start,row.end,expectedTask(row)])} task={expectedTask(row)} start={row.start} end={row.end} count={oneOffGroup(row).length} templates={oneOffTemplates(row)} busy={busy} onCreate={details=>void createOneOff(i,details)}/>
   }
   function parseTable(data:readonly (readonly unknown[])[]){
     setDrafts(parseHistoryImportTable(data))
@@ -319,7 +352,8 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
         </label>
         {selected.indices.map(i=><div key={i} className="mt-2 grid grid-cols-[1fr_1fr_auto] items-center gap-2">
           <div><span className="block text-xs text-stone-600">{rows[i].sourceText?'מקור: '+rows[i].sourceText:rows[i].person?'זוהה: '+rows[i].person:(choices(rows[i].day).find(m=>m.id===rows[i].missionId)?.minRank||'בחירת עובד')}</span>
-            <input className={field} list="import-people" disabled={busy||rows[i].excluded} placeholder="הקלידו שם" value={rows[i].memberId} onChange={e=>change(i,{memberId:e.target.value})}/>
+            <input className={field} list="import-people" disabled={busy||rows[i].excluded} placeholder="הקלידו שם" value={rows[i].memberId} onChange={e=>change(i,{memberId:e.target.value})} onBlur={e=>resolveTypedName(i,e.target.value)}/>
+            {canSaveAlias(rows[i])&&<button type="button" disabled={busy} className="mt-1 rounded border bg-white p-1 text-xs" onClick={()=>void saveAlias(i)}>שמירת הכינוי „{rows[i].person}”</button>}
             {suggestedNames(rows[i]).length>1&&<div className="flex flex-wrap gap-1">{suggestedNames(rows[i]).map(p=><button key={p.name} type="button" className="rounded border bg-white p-1 text-xs" onClick={()=>change(i,{memberId:p.name})} disabled={busy||rows[i].excluded}>{p.name}</button>)}</div>}</div>
           <div><span className="block text-xs text-stone-600">{rows[i].roleLabel||'משימה'}</span><select className={field} disabled={busy||rows[i].excluded} value={rows[i].missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{choices(rows[i].day).map((m,j)=><option key={m.id+'-'+j} value={m.id}>{missionLabel(m)}</option>)}</select></div>
           <button disabled={busy} aria-label={rows[i].excluded?'החזרת שורה לייבוא':'לא לייבא שורה'} title={rows[i].excluded?'החזרה לייבוא':'לא לייבא'} onClick={()=>change(i,{excluded:!rows[i].excluded,...(rows[i].excluded&&rows[i].explicitRole==='driver'?{reviewNote:'יש לבחור תפקיד מתאים לנהיגה'}:{})})}>{rows[i].excluded?'↶':'×'}</button>
@@ -328,10 +362,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
             {!planned&&historicalRanges[occurrenceKeyFor(rows[i])]&&<p className="col-span-3 text-xs text-emerald-800">שעות מופע היסטוריות אושרו בטיוטה בלבד. <button type="button" disabled={busy} className="underline" onClick={()=>clearHistoricalRange(rows[i])}>ביטול החריגה</button></p>}
             {canSetHistoricalRange(rows[i])&&<button type="button" disabled={busy} className="col-span-3 rounded border border-amber-600 bg-white p-2 text-sm" onClick={()=>setHistoricalRange(rows[i])}>השתמש בשעות ההיסטוריות שבטיוטה למופע זה בלבד</button>}
             {rowIssues[i].length>0&&<ul className="col-span-3 list-disc pr-5 text-xs text-red-800">{rowIssues[i].map(reason=><li key={reason}>{reason}</li>)}</ul>}
-            {!rows[i].missionId&&historicalTemplates(rows[i]).length>0&&<label className="col-span-3 rounded border border-amber-400 bg-white p-2 text-xs">יצירת הגדרת מפקד חד-פעמית לתאריך ולשעות בטיוטה, על בסיס תבנית קיימת:
-              <select className={field} disabled={busy} value="" onChange={ev=>{if(ev.target.value)void createHistoricalRole(i,ev.target.value)}}><option value="">בחרו תבנית להעתקה ואישור</option>{historicalTemplates(rows[i]).map(m=><option key={m.id} value={m.id}>{missionLabel(m)} · {m.minMembers}–{m.maxMembers} מקומות</option>)}</select>
-              ההגדרה תישמר רק לאחר אישור מפורש. לא יישמרו שיבוצים בשלב זה.
-            </label>}
+            {canCreateOneOff(rows[i])&&<div className="col-span-3">{oneOffForm(i)}</div>}
             {rows[i].reviewNote&&<button className="col-span-3 rounded border border-amber-500 bg-white p-1 text-xs" disabled={busy} onClick={()=>change(i,{reviewNote:undefined})}>בדקתי את הטקסט והשעות בשורה זו</button>}
             {preview?.rows[resultIndices.indexOf(i)]?.warning&&<p className="col-span-3 text-xs text-amber-900">אזהרה: {preview.rows[resultIndices.indexOf(i)].warning}</p>}
             {preview?.rows[resultIndices.indexOf(i)]?.message&&<p className="col-span-3 text-xs">{preview.rows[resultIndices.indexOf(i)].message}</p>}
@@ -347,12 +378,12 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       <td className="max-w-36 break-words">{r.task}<br/>{r.roleLabel&&r.roleLabel!==r.task&&<span className="text-xs">{r.roleLabel}<br/></span>}{r.sourceText||r.person}</td>
       <td><select className={field} disabled={busy} value={r.missionId} onChange={e=>change(i,{missionId:e.target.value})}><option value="">בחר משימה</option>{choices(r.day).map(m=><option key={m.id} value={m.id}>{missionLabel(m)}</option>)}</select></td>
       <td><input className={field} type="date" max={today} disabled={busy} value={r.day} onChange={e=>change(i,{day:e.target.value,missionId:''})}/></td>
-      <td><input className={field} list="import-people" disabled={busy} placeholder="חיפוש שם" value={r.memberId} onChange={e=>change(i,{memberId:e.target.value})}/></td>
+      <td><input className={field} list="import-people" disabled={busy} placeholder="חיפוש שם" value={r.memberId} onChange={e=>change(i,{memberId:e.target.value})} onBlur={e=>resolveTypedName(i,e.target.value)}/>{canSaveAlias(r)&&<button type="button" disabled={busy} className="mt-1 rounded border p-1 text-xs" onClick={()=>void saveAlias(i)}>שמירת כינוי</button>}</td>
       <td><input className={field} type="datetime-local" disabled={busy} value={r.start} onChange={e=>change(i,{start:e.target.value})}/></td>
       <td><input className={field} type="datetime-local" disabled={busy} value={r.end} onChange={e=>change(i,{end:e.target.value})}/></td>
-      <td className={reviewIndices.has(i)?'text-red-700':'text-emerald-800'}>{r.excluded?'לא לייבוא':preview?.rows[resultIndices.indexOf(i)]?.message??(unresolved.has(i)?rowIssues[i].join(' · '):active(r)?'מותאם':'')}{!r.excluded&&r.reviewNote&&<button className="block rounded border p-1 text-xs" disabled={busy} onClick={()=>change(i,{reviewNote:undefined})}>בדקתי את השורה</button>}</td><td><button disabled={busy} aria-label={r.excluded?'החזרה לייבוא':'לא לייבא שורה'} onClick={()=>change(i,{excluded:!r.excluded,...(r.excluded&&r.explicitRole==='driver'?{reviewNote:'יש לבחור תפקיד מתאים לנהיגה'}:{})})}>{r.excluded?'↶':'×'}</button></td>
+      <td className={reviewIndices.has(i)?'text-red-700':'text-emerald-800'}>{r.excluded?'לא לייבוא':preview?.rows[resultIndices.indexOf(i)]?.message??(unresolved.has(i)?rowIssues[i].join(' · '):active(r)?'מותאם':'')}{canCreateOneOff(r)&&oneOffForm(i)}{!r.excluded&&r.reviewNote&&<button className="block rounded border p-1 text-xs" disabled={busy} onClick={()=>change(i,{reviewNote:undefined})}>בדקתי את השורה</button>}</td><td><button disabled={busy} aria-label={r.excluded?'החזרה לייבוא':'לא לייבא שורה'} onClick={()=>change(i,{excluded:!r.excluded,...(r.excluded&&r.explicitRole==='driver'?{reviewNote:'יש לבחור תפקיד מתאים לנהיגה'}:{})})}>{r.excluded?'↶':'×'}</button></td>
       </tr>)}</tbody></table></div>}
-      <datalist id="import-people">{people.map(p=><option key={p.name} value={p.name}/>)}</datalist>
+      <datalist id="import-people">{people.map(p=><option key={p.name} value={p.name} label={(p.aliases??[]).join(", ")}/>)}</datalist>
       <button className="self-start rounded-lg border p-2" disabled={busy||rows.length>=400} onClick={()=>{setRows(old=>[...old,{task:'',person:'',start:date+'T08:00',end:date+'T12:00',day:date,missionId:'',memberId:''}]);setPreview(null);setChecked(false);setView('list')}}>+ שורה</button>
       {preview&&<div className="rounded-lg bg-emerald-50 p-2 text-sm">
         {!!preview.rows.some(r=>r.warning)&&<div className="rounded border border-amber-400 bg-amber-50 p-2 text-amber-900"><p className="font-semibold">אזהרות תכנון — לא חוסמות ייבוא של שיבוץ שהוכן מראש</p><ul className="list-disc pr-5">{preview.rows.filter(r=>r.warning).map(r=><li key={r.index}>{rows[resultIndices[r.index]]?.memberId} · {rows[resultIndices[r.index]]?.roleLabel||rows[resultIndices[r.index]]?.task}: {r.warning}</li>)}</ul></div>}
@@ -367,6 +398,7 @@ export function ScheduleImportEditor({people,missions,occurrences,day,onClose,on
       </div>
     </div></div>
 }
+
 
 
 

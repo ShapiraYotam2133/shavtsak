@@ -33,7 +33,7 @@ type FilePhase = 'idle' | 'downloading' | 'done'
 function matchesQuery(person: DirectoryUser, query: string) {
   const needle = query.trim()
   if (needle === '') return true
-  return person.name.includes(needle)
+  return person.name.includes(needle) || (person.aliases??[]).some(alias=>alias.includes(needle))
 }
 
 // function qualificationColumns(people: DirectoryUser[], catalog: string[]): string[] {
@@ -64,6 +64,7 @@ export function Users() {
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [editing, setEditing] = useState<DirectoryUser | 'new' | null>(null)
   const [name, setName] = useState('')
+  const [aliases, setAliases] = useState('')
   const [rank, setRank] = useState('')
   const [qualifications, setQualifications] = useState<string[]>([])
   const [outsideCatalog, setOutsideCatalog] = useState<string[]>([])
@@ -200,6 +201,7 @@ export function Users() {
 
   const clearForm = () => {
     setName('')
+    setAliases('')
     setRank('')
     setQualifications([])
     setOutsideCatalog([])
@@ -215,6 +217,7 @@ export function Users() {
 
   const openEdit = (person: DirectoryUser) => {
     setName(person.name)
+    setAliases((person.aliases??[]).join(", "))
     setRank(person.rank ?? '')
     setQualifications([...person.qualifications])
     setOutsideCatalog(person.qualifications.filter((item) => !catalog.includes(item)))
@@ -243,6 +246,7 @@ export function Users() {
     }
     const update = {
       name: name.trim(),
+      aliases: aliases.split(/[,;\n]+/).map(alias=>alias.trim()).filter(Boolean),
       rank: rank === '' ? null : rank,
       qualifications: choices.filter((item) => qualifications.includes(item)),
       days: {},
@@ -495,6 +499,11 @@ export function Users() {
               <input className={fieldClass} value={name} onChange={(event) => setName(event.target.value)} disabled={pending} />
             </label>
             <label className="flex flex-col gap-2 text-sm font-medium text-emerald-900">
+              כינויים לזיהוי בייבוא
+              <input className={fieldClass} value={aliases} onChange={event=>setAliases(event.target.value)} disabled={pending} placeholder="כינויים מופרדים בפסיקים" />
+              <span className="text-xs font-normal">כינוי משותף לכמה משתמשים ידרוש בחירה ידנית.</span>
+            </label>
+            <label className="flex flex-col gap-2 text-sm font-medium text-emerald-900">
               דרגה
               <select className={fieldClass} value={rank} onChange={(event) => setRank(event.target.value)} disabled={pending}>
                 <option value="">ללא דרגה</option>
@@ -525,3 +534,4 @@ export function Users() {
     </div>
   )
 }
+

@@ -4,13 +4,14 @@ type Calendar = Parameters<typeof scheduledDays>[0] & {
   plannedStartAt?: string | Date;
   plannedEndAt?: string | Date;
   cancelled?: boolean;
+  oneOff?: boolean;
 };
 
 // Historical template reuse is explicit, and never changes the recurring definition.
 export function historicalDateAllowed(job: Calendar, day: string, today: string, allowEarlier: boolean): boolean {
   if (job.cancelled || day > today) return false;
   if (scheduledDays(job, day, day).includes(day)) return true;
-  if (!allowEarlier || day > today || !job.startDate || day >= job.startDate || job.plannedStartAt || job.plannedEndAt) return false;
+  if (job.oneOff || !allowEarlier || day > today || !job.startDate || day >= job.startDate || job.plannedStartAt || job.plannedEndAt) return false;
   return scheduledDays({ ...job, startDate: day }, day, day).includes(day);
 }
 
@@ -37,4 +38,5 @@ export function importMissionsOnDay(templates:MissionRecord[],occurrences:Missio
     .map(m=>({...m,startDate:day,endDate:day,weekdays}))
   return [...dated,...snapshots.filter(o=>!o.cancelled).map(o=>({...o,id:o.missionId,jobId:o.fairnessJobId,startDate:day,endDate:day,weekdays}))]
 }
+
 

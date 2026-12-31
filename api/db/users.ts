@@ -2,6 +2,7 @@ import { Schema, model } from 'mongoose';
 
 export type UserDocument = {
   name: string
+  aliases?: string[]
   rank: string | null
   qualifications: string[]
   status: string
@@ -16,6 +17,7 @@ export type UserDocument = {
 // User row for API mapping (lean docs, creates, updates).
 export type UserDocuments = {
   name: string
+  aliases?: string[]
   rank?: string | null
   qualifications?: string[]
   days?: Record<string, 'home' | 'miluim'> | Map<string, 'home' | 'miluim'>
@@ -30,6 +32,7 @@ export type UserDocuments = {
 
 const users = new Schema<UserDocument>({
   name: { type: String, required: true, unique: true },
+  aliases: { type: [String], default: [] },
   rank: { type: String, default: null },
   qualifications: { type: [String], default: [] },
   status: { type: String, enum: ['home', 'miluim', 'return', 'go'], default: 'home' },
@@ -42,4 +45,5 @@ const users = new Schema<UserDocument>({
 }, { collection: 'users' });
 
 export const Users = model<UserDocument>('Users', users);
+
 

@@ -22,13 +22,28 @@ export function importedTaskName(source:string,position:number|undefined,explici
 }
 
 
-export function personCandidates<T extends {name:string}>(people:readonly T[], source:string):T[] {
+// Aliases are explicit identity data, not fuzzy guesses.
+export function normalizePersonAliases(value:unknown):string[] {
+  if(!Array.isArray(value)||value.length>50||value.some(v=>typeof v!=='string'||v.length>100))throw new TypeError('Invalid aliases');
+  const names=new Map<string,string>();
+  for(const raw of value){
+    const alias=raw.trim(),key=normalizeImportText(alias);
+    if(key&&!names.has(key))names.set(key,alias);
+  }
+  return [...names.values()];
+}
+
+export function personCandidates<T extends {name:string;aliases?:readonly string[]}>(people:readonly T[], source:string):T[] {
   const key=normalizeImportText(source);
   if(!key)return [];
-  if(key.includes(' '))return people.filter(person=>normalizeImportText(person.name)===key);
-  // Match only a literal first name; partial and ambiguous identities are never guessed.
-  // A literal surname can also be used, provided the resulting candidates are unique.
-  return people.filter(person=>{const parts=normalizeImportText(person.name).split(' ');return parts[0]===key||parts.at(-1)===key});
+  // If an alias matches multiple identities (including a literal name), leave the row unresolved.
+  return people.filter(person=>{
+    if(person.aliases?.some(alias=>normalizeImportText(alias)===key))return true;
+    const name=normalizeImportText(person.name);
+    if(key.includes(' '))return name===key;
+    const parts=name.split(' ');
+    return parts[0]===key||parts.at(-1)===key;
+  });
 }
 
 /** Position is supplied only by the image reader, never by structured row imports. */
@@ -71,3 +86,4 @@ export function catalogSections(raw:string,column:string,names:readonly string[]
   if(section.text||section.heading)result.push(section);
   return result;
 }
+

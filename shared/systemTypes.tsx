@@ -30,6 +30,7 @@ export type UserData = {
 
 // User row on the management list. Rank and qualifications feed the Excel sheet.
 export type DirectoryUser = UserData & {
+    aliases?: string[]
     rank: string | null
     rankColor: string | null
     qualifications: string[]
@@ -82,6 +83,7 @@ export type DayCounts = {
 
 export type UserUpdate = {
     name: string
+    aliases?: string[]
     rank: string | null
     qualifications: string[]
     days: Record<string, DayStatus>
@@ -205,6 +207,7 @@ export type MissionRecord = {
     id: string
     name: string
     jobId: string
+    oneOff?: boolean
     startDate: string
     endDate: string
     weekdays: Weekday[]
@@ -413,5 +416,6 @@ export type EntryResponse = {
     authenticationId: string
     payload: EntryPayload
 }
+
 
 

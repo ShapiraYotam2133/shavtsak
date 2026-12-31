@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Store editable user nicknames, resolve exact aliases during roster imports without guessing ambiguous matches, and let operators save an unresolved source name as an alias from the draft.
+- Define one-off missions directly from an import, with explicit capacity and requirements, precise dated clocks, and no reuse as a historical template on other dates.
+
 - Include the conflicting assignment's full dated interval and exact overlap interval in import and manual assignment errors; distinguish conflicts with another imported row.
 
 - Show a dated attendance headcount in user management, including commander rank breakdown, unique soldiers matching selected duty-family qualifications, and partial-day presence.
@@ -88,6 +91,7 @@
 - Highlight full-length assignments whose configured minimum rest matches the assignment duration on both sides; keep other assignments and the horizon-based planning estimate under expandable details.
 - Include known-gap minimum, average and minimum-rest compliance counts per side. Do not treat unknown gaps as measurements or mix different rest requirements in one group.
 - Leave scheduling, eligibility and the optimization objective unchanged.
+
 
 
 

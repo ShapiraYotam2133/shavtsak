@@ -29,7 +29,7 @@ test('rest on both sides respects both neighboring policies',()=>{
   assert.deepEqual(conflicts.map(c=>[c.side,c.missingHours,c.advisory]),[['before',1,true],['before',2,false],['after',2,true]]);
 });
 const day='2026-01-10';
-const user={name:'A',rank:'חייל',qualifications:[],statusTimestamp:new Date(day+'T00:00:00'),status:'miluim' as const,statusHours:0,statusTomorrow:'miluim' as const,statusTomorrowHours:0,statusDayAfterTomorrow:'miluim' as const,statusDayAfterTomorrowHours:0};
+const user={name:'A',rank:'חייל' as const,qualifications:[],statusTimestamp:new Date(day+'T00:00:00'),status:'miluim' as const,statusHours:0,statusTomorrow:'miluim' as const,statusTomorrowHours:0,statusDayAfterTomorrow:'miluim' as const,statusDayAfterTomorrowHours:0};
 const base=makeAssignmentTimeline({missionId:'m',day,missionName:'Task',fairnessJobId:'j',startHour:'09:00',endHour:'15:00',requireBreak:false});
 test('historical segment stays unchanged, scheduler only fills future uncovered span',()=>{
   const cut=new Date(day+'T12:00:00').getTime();
@@ -90,3 +90,4 @@ test('scheduler can fill rest-compatible duty immediately after an assigned acti
   assert.equal(next?.averageBefore,8);
   assert.equal(next?.beforeMeetingMinimum,1);
 });
+

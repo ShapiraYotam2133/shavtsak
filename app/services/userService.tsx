@@ -37,3 +37,7 @@ export const updateUser = (name: string, update: UserUpdate): Promise<DirectoryU
 export const deleteUser = (name: string): Promise<void> => {
   return request<void>(`/users/${encodeURIComponent(name)}`, { method: 'DELETE' })
 }
+
+
+export const addUserAlias = (name:string,alias:string):Promise<DirectoryUser> =>
+  request<DirectoryUser>('/users/'+encodeURIComponent(name)+'/aliases',{method:'POST',body:JSON.stringify({alias})})

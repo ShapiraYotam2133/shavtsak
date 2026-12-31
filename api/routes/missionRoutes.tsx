@@ -8,7 +8,9 @@ import { Jobs } from '../db/jobs.ts';
 import { memberCounts, Mission, Missions, type MissionLean } from '../db/missions.ts';
 import { MilitaryRanks } from '../db/militaryRanks.ts';
 import { sendError, dateToDayKey } from '../globals.ts';
-import { OPEN_ENDED_DATE, type MissionRecord } from '../../shared/systemTypes.tsx';
+import { clockRange } from '../scheduler/assignmentTimeline.ts';
+import { normalizeTaskName } from '../../shared/importMatching.ts';
+import { OPEN_ENDED_DATE, scheduledDays, type MissionRecord } from '../../shared/systemTypes.tsx';
 
 // Missions router
 const router = Router();
@@ -22,7 +24,7 @@ const router = Router();
 // Map a mission to a record
 const toRecord = (
   mission: {
-    _id: unknown, name: string, jobId: string, startDate: string, endDate: string, stoppedAt?:Date,
+    _id: unknown, name: string, jobId: string, oneOff?:boolean, startDate: string, endDate: string, stoppedAt?:Date,
     weekdays: MissionRecord['weekdays'], requiredMembers?: number, minMembers?: number, maxMembers?: number, startHour: string,
     endHour: string, minRank: MissionRecord['minRank'], maxRank: MissionRecord['maxRank'],
     qualifications?: string[], requireBreak: boolean, restBeforeHours?:number, restAfterHours?:number, restAdvisory?:boolean, preferLastPatrol?: boolean
@@ -32,6 +34,7 @@ const toRecord = (
     id: String(mission._id),
     name: mission.name,
     jobId: mission.jobId,
+    oneOff: mission.oneOff===true,
     startDate: mission.startDate,
     endDate: mission.endDate,
     stoppedAt:mission.stoppedAt?.toISOString(),
@@ -111,7 +114,7 @@ router.post('/categories', async (req,res) => {
 
 async function missionInput(body:unknown, previous?:MissionLean):Promise<Mission>{
   if(!body||typeof body!=='object')throw new TypeError('invalid mission');
-  const input=body as Record<string,unknown>;
+  const input:Record<string,unknown>={...(body as Record<string,unknown>),...(previous?.oneOff?{oneOff:true}:{})};
   const name=typeof input.name==='string'?input.name.trim():'';
   const startDate=input.startDate||dateToDayKey(new Date());
   const endDate=input.endDate||OPEN_ENDED_DATE;
@@ -132,6 +135,7 @@ router.post('/series', async (req,res) => {
   let session: mongoose.ClientSession | undefined;
   try {
     const prototype=await missionInput(req.body);
+    if(prototype.oneOff)return sendError(res,400,'invalid','לא ניתן לשכפל משימה חד-פעמית כסדרה');
     if(await rejectMission(res,prototype))return;
     const windows=expandDailyShifts(prototype.startHour,prototype.endHour);
     if(!windows.length)return sendError(res,400,'invalid_series','משך המשמרת חייב לחלק יממה שלמה (1–12 שעות)');
@@ -152,6 +156,21 @@ router.post('/series', async (req,res) => {
   }finally{await session?.endSession();}
 });
 
+// A new one-off definition must not bypass an existing occurrence, even one that was cancelled.
+async function oneOffConflict(mission:Mission):Promise<boolean>{
+  const span=clockRange(mission.startDate,mission.startHour,mission.endHour);
+  if(!span)throw new TypeError('Invalid one-off interval');
+  const nearby=[-1,0,1].map(offset=>{const day=new Date(mission.startDate+'T12:00');day.setDate(day.getDate()+offset);return dateToDayKey(day);});
+  const key=normalizeTaskName(mission.name);
+  const intersects=(range:{start:number,end:number}|null)=>Boolean(range&&range.start<span.end&&span.start<range.end);
+  const occurrences=await MissionOccurrences.find({day:{$in:nearby}}).lean();
+  const snapshots=new Set(occurrences.map(o=>o.missionId+'|'+o.day));
+  if(occurrences.some(o=>normalizeTaskName(o.name)===key&&intersects({start:new Date(o.plannedStartAt).getTime(),end:new Date(o.plannedEndAt).getTime()})))return true;
+  const templates=await Missions.find().lean();
+  return templates.some(m=>normalizeTaskName(m.name)===key&&nearby.some(day=>
+    !snapshots.has(String(m._id)+'|'+day)&&scheduledDays(m,day,day).includes(day)&&intersects(clockRange(day,m.startHour,m.endHour))));
+}
+
 // Create a mission.
 router.post('/', async (req, res) => {
   try {
@@ -159,6 +178,7 @@ router.post('/', async (req, res) => {
     const mission = await missionInput(req.body);
     if (await rejectMission(res, mission)) return;
 
+    if(mission.oneOff&&await oneOffConflict(mission))return sendError(res,409,'duplicate_one_off','כבר קיימת משימה או מופע חופף בשם זה');
     // Create the mission
     const created = await Missions.create(mission.toDocument());
     res.status(201).json(mission.toJSON(created._id));
@@ -233,3 +253,4 @@ router.delete('/:id', async (req, res) => {
 });
 
 export default router;
+
