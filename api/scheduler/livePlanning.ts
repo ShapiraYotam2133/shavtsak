@@ -1,4 +1,4 @@
-import type { AssignmentTimeline } from './assignmentTimeline.ts';
+import { timelineRange, type AssignmentTimeline } from './assignmentTimeline.ts';
 import type { TimeRange } from './types.ts';
 
 export type RestRules = { restBeforeHours: number; restAfterHours: number; restAdvisory: boolean };
@@ -23,6 +23,19 @@ export function segmentTimeline(base: AssignmentTimeline, start: number, end: nu
   return { ...base, startAt:new Date(start), endAt:new Date(end), startHour:localClock(start), endHour:localClock(end) };
 }
 export function overlap(a: TimeRange,b:TimeRange): boolean { return a.start < b.end && b.start < a.end; }
+function localDateTime(ms:number):string {
+  const date=new Date(ms);
+  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')} ${localClock(ms)}`;
+}
+function describeRange(range:TimeRange):string {
+  return `${localDateTime(range.start)} עד ${localDateTime(range.end)}`;
+}
+// Report the saved assignment segment and its exact intersection, not the recurring mission hours.
+export function describeAssignmentOverlap(timeline:AssignmentTimeline,requested:TimeRange):string|null {
+  const range=timelineRange(timeline);
+  if(!range||!overlap(range,requested))return null;
+  return `${timeline.missionName} (${describeRange(range)}) — טווח החפיפה: ${describeRange({start:Math.max(range.start,requested.start),end:Math.min(range.end,requested.end)})}`;
+}
 export function missingSpans(window:TimeRange, assigned:readonly TimeRange[], required:number): TimeRange[] {
   if (window.end <= window.start || required <= 0) return [];
   const boundaries = [...new Set([window.start,window.end,...assigned.flatMap(a=>[

@@ -11,7 +11,7 @@ import { RANKS, scheduledDays } from '../../shared/systemTypes.tsx';
 import { AssignmentEditError } from './assigmentManager.ts';
 import { createOccurrence, occurrenceKey, resolveStoredJob, storedJobForOccurrence, type MissionOccurrence } from './missionOccurrence.ts';
 import { makeAssignmentTimeline, timelineRange, type AssignmentTimeline } from './assignmentTimeline.ts';
-import { localClock, segmentTimeline, overlap, restRules } from './livePlanning.ts';
+import { localClock, segmentTimeline, overlap, restRules, describeAssignmentOverlap } from './livePlanning.ts';
 import { Opening } from './opening.ts';
 import { Member } from './member.ts';
 import { Eligibility } from './eligibility.ts';
@@ -64,8 +64,9 @@ function validate(ctx:Context,job:StoredJob,day:string,memberId:string,span:Time
   const member=memberFor(ctx,memberId,exclude);
   const opening=new Opening(String(job._id),job.name,day,0,localClock(span.start),localClock(span.end),
     job.minRank,job.maxRank,job.qualifications??[],job.requireBreak!==false,job.jobId??String(job._id),false,span,job);
-  const collisions=ctx.rows.filter(r=>!r.cancelled&&r.memberId===memberId&&String(r._id)!==exclude).map(r=>rowTimeline(r,ctx)).filter(t=>overlap(timelineRange(t)!,span));
-  if(collisions.length)throw error('overlap','חפיפה עם '+collisions.map(t=>t.missionName+' '+t.startHour+'–'+t.endHour).join(', '));
+  const collisions=ctx.rows.filter(r=>!r.cancelled&&r.memberId===memberId&&String(r._id)!==exclude)
+    .flatMap(r=>{const detail=describeAssignmentOverlap(rowTimeline(r,ctx),span);return detail?[detail]:[];});
+  if(collisions.length)throw error('overlap','חפיפה עם שיבוץ קיים: '+collisions.join('; '));
   if(!new Eligibility(ctx.ranks).isAllowed(member,opening,true))
     throw error('not_eligible','השיבוץ מתנגש בשיבוץ אחר, בזמינות או בתנאי הכשירות');
   const conflicts=member.restConflicts(span,opening.rest);
@@ -272,8 +273,11 @@ export async function importCompletedAssignments(input: unknown, apply: boolean,
             exact.done=completed;exact.locked=true;
             confirms.push(exact);results.push({index,action:'confirm',message:completed?'אימות שיבוץ שהסתיים':'אימות התחלת עבודה בלבד'});continue;
           }
-          const conflicting=existingRows.find(r=>{const range=timelineRange(rowTimeline(r,ctx));return range&&overlap(range,span);});
-          if(conflicting){const timeline=rowTimeline(conflicting,ctx);throw error('overlap',`חפיפה עם שיבוץ קיים: ${timeline.missionName} (${timeline.startHour}–${timeline.endHour})`);}
+          const conflicts=existingRows.flatMap(r=>{
+            const detail=describeAssignmentOverlap(rowTimeline(r,ctx),span);
+            return detail?[`חפיפה עם ${creates.includes(r)?'שורה נוספת בייבוא':'שיבוץ קיים'}: ${detail}`]:[];
+          });
+          if(conflicts.length)throw error('overlap',conflicts.join('; '));
           checkCapacity(ctx,o,span);
           const timeline=segmentTimeline(baseTimeline(o),start,end);
           const row:Row={_id:new mongoose.Types.ObjectId(),memberId:item.memberId,jobId:o.missionId,day:o.day,timeline,segmentKey:timeline.startAt.toISOString(),timestamp:new Date(),...(isPlan?plannedAssignmentFlags():{done:completed,locked:true,actualStartAt:new Date(start),...(completed?{actualEndAt:new Date(end)}:{})})};

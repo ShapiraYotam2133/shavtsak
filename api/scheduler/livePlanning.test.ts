@@ -1,11 +1,20 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {missingSpans,restRules,restDeficits,segmentTimeline,countsAsRest} from './livePlanning.ts';
+import {missingSpans,restRules,restDeficits,segmentTimeline,countsAsRest,describeAssignmentOverlap} from './livePlanning.ts';
 import {makeAssignmentTimeline} from './assignmentTimeline.ts';
 import {Scheduler} from './scheduler.ts';
 import {Member} from './member.ts';
 import type {SchedulerInput} from './types.ts';
 const h=3600000;
+test('overlap diagnostic reports both dated endpoints and the exact intersection of a saved segment',()=>{
+  const template=makeAssignmentTimeline({missionId:'m',day:'2025-12-31',missionName:'Task A',fairnessJobId:'j',startHour:'18:00',endHour:'06:00',requireBreak:false});
+  const ms=(s:string)=>new Date(s).getTime();
+  const saved=segmentTimeline(template,ms('2025-12-31T22:00:00'),ms('2026-01-01T04:00:00'));
+  assert.equal(describeAssignmentOverlap(saved,{start:ms('2026-01-01T01:00:00'),end:ms('2026-01-01T05:00:00')}),
+    'Task A (2025-12-31 22:00 עד 2026-01-01 04:00) — טווח החפיפה: 2026-01-01 01:00 עד 2026-01-01 04:00');
+  assert.equal(describeAssignmentOverlap(saved,{start:ms('2026-01-01T04:00:00'),end:ms('2026-01-01T08:00:00')}),null);
+  assert.equal(describeAssignmentOverlap(saved,{start:ms('2025-12-31T18:00:00'),end:ms('2025-12-31T22:00:00')}),null);
+});
 test('only the uncovered part is opened after a handover',()=>{
   assert.deepEqual(missingSpans({start:9,end:18},[{start:9,end:13},{start:16,end:18}],1),[{start:13,end:16}]);
 });
