@@ -1,4 +1,5 @@
 import {normalizeTaskName} from '../../shared/importMatching.ts';
+import type {RestRules} from './livePlanning.ts';
 
 const clamp=(n:number)=>Math.max(0,Math.min(1,n));
 export const isRestCreditTask=(name:string)=>['כרמל ב','מפקד כרמל ב'].includes(normalizeTaskName(name));
@@ -39,4 +40,28 @@ export function balancedRestPenalty(ratios:readonly number[]):number {
   const penalties=ratios.map(r=>2/(2+Math.max(0,r))).sort((a,b)=>b-a);
   const mean=(values:readonly number[])=>values.reduce((a,b)=>a+b,0)/values.length;
   return .5*mean(penalties)+.5*mean(penalties.slice(0,Math.max(1,Math.ceil(penalties.length/4))));
+}
+
+// Minimum recovery is a feasibility rule, never a term the optimizer can trade away.
+// Preserve stricter configured minima; the named rest duty is the explicit exception.
+export function mandatoryDutyRest(name:string,rules:RestRules):RestRules {
+  if(isRestCreditTask(name))return {restBeforeHours:0,restAfterHours:0,restAdvisory:false};
+  const base=normalizeTaskName(name).replace(/^מפקד /,'');
+  const minimum=/^סיור(?:\s|$|[-–])/.test(base)?8:
+    base==='כרמל א'||/^(?:שג|תפוז|שמירה)(?:$|\s|[-–])/.test(base)?4:0;
+  if(!minimum)return rules;
+  return {restBeforeHours:Math.max(minimum,rules.restBeforeHours),restAfterHours:Math.max(minimum,rules.restAfterHours),restAdvisory:false};
+}
+
+// A one-third excess of 1/6 (4 vs 2) already shifts the balance appreciably.
+// Keep positive weights for both recovery and workload balance even at maximum pressure.
+export function priorityPressure(counts:readonly number[]):number {
+  return clamp(4*excessCountGap(counts));
+}
+export function qualityWeights(pressure:number) {
+  const p=clamp(pressure);
+  return {rest:.5-.35*p,hours:.3-.15*p,count:.2+.5*p};
+}
+export function weightedQuality(quality:{rest:number;hours:number;count:number},weights:ReturnType<typeof qualityWeights>):number {
+  return quality.rest*weights.rest+quality.hours*weights.hours+quality.count*weights.count;
 }

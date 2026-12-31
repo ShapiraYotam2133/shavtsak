@@ -3,11 +3,11 @@ import type {DirectoryUser,MissionRecord,MissionOccurrenceRecord,ScheduleData,Sc
 import {request} from '../../services/api.ts'
 import {getSchedule} from '../../services/scheduleService.tsx'
 import type {ScheduleImportResult,ScheduleImportRow} from '@shared/scheduleImport.ts'
-import {manualMissionBounds,manualHistoryState,defaultManualAction} from '@shared/manualHistory.ts'
+import {manualMissionBounds,manualHistoryState,defaultManualAction,manualSplitRows} from '@shared/manualHistory.ts'
 import {PopupComponent} from './PopupComponent.tsx'
 import {SearchBar} from './SearchBar.tsx'
 
-type Action='history'|'add'|'finish'|'replace'|'cancel'|'lock'|'occurrence'
+type Action='split'|'history'|'add'|'finish'|'replace'|'cancel'|'lock'|'occurrence'
 type Props={mission:MissionRecord;day:string;occurrence?:MissionOccurrenceRecord;slots:ScheduleSlot[];people:DirectoryUser[];selectedId?:string;initialAction?:Action;onClose:()=>void;onSaved:(s:ScheduleData)=>void}
 const local=(d:Date)=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)
 const field='w-full rounded-lg border border-stone-300 bg-white p-2'
@@ -16,6 +16,11 @@ export function LiveAssignmentEditor({mission,day,occurrence,slots,people,select
   const [action,setAction]=useState<Action>(()=>defaultManualAction(initialAction??'add',bounds,Date.now()))
   const [id,setId]=useState(selectedId??slots[0]?.id??'')
   const [name,setName]=useState('')
+  const [firstName,setFirstName]=useState('')
+  const [secondName,setSecondName]=useState('')
+  const [splitAt,setSplitAt]=useState(()=>local(new Date(Math.floor((bounds.start+bounds.end)/120000)*60000)))
+  const [splitPreview,setSplitPreview]=useState<{rows:ScheduleImportRow[];messages:string[]}|null>(null)
+  const [splitConfirmed,setSplitConfirmed]=useState(false)
   const [query,setQuery]=useState('')
   const [at,setAt]=useState(()=>local(new Date(Math.max(Date.now(),bounds.start))))
   const [end,setEnd]=useState(()=>local(new Date(bounds.end)))
@@ -31,14 +36,30 @@ export function LiveAssignmentEditor({mission,day,occurrence,slots,people,select
   const [busy,setBusy]=useState(false)
   const slot=slots.find(s=>s.id===id)
   const needsMember=action==='add'||action==='replace'||action==='history'
-  const needsSlot=action!=='add'&&action!=='occurrence'&&action!=='history'
+  const needsSlot=action!=='add'&&action!=='occurrence'&&action!=='history'&&action!=='split'
   const ended=bounds.end<=Date.now()
   const historyState=manualHistoryState(bounds,Date.parse(historyStart),Date.parse(historyEnd),Date.now())
-  function resetHistory(){setHistoryPreview(null);setHistoryConfirmed(false);setError('')}
+  const splitRows=manualSplitRows(bounds,Date.parse(splitAt),firstName,secondName,mission.id,day,Date.now())
+  function resetSplit(){setSplitPreview(null);setSplitConfirmed(false);setError('')}
+  function resetHistory(){setHistoryPreview(null);setHistoryConfirmed(false);resetSplit();setError('')}
   const save=async()=>{
     if(busy)return
     setBusy(true);setError('')
     try{
+      if(action==='split'){
+        const rows=manualSplitRows(bounds,Date.parse(splitAt),firstName,secondName,mission.id,day,Date.now())
+        if(!rows)throw new Error('יש לבחור שני אנשים שונים ושעת חילוף בתוך המופע')
+        const apply=Boolean(splitConfirmed&&splitPreview&&JSON.stringify(splitPreview.rows)===JSON.stringify(rows))
+        const result=await request<ScheduleImportResult>('/schedule/import',{method:'POST',body:JSON.stringify({mode:'manualSplit',rows,allowEarlier:true,apply,confirmed:apply})})
+        if(result.rows.length!==2||result.rows.some(r=>r.action==='error'))throw new Error(result.rows.map((r,i)=>r.action==='error'?rows[i].memberId+': '+r.message:'').filter(Boolean).join(' · ')||'בדיקת החלוקה נכשלה')
+        if(apply){
+          if(!result.saved)throw new Error('החלוקה לא נשמרה')
+          onSaved(await getSchedule())
+        }else{
+          setSplitPreview({rows,messages:result.rows.map(r=>r.message)});setSplitConfirmed(false)
+        }
+        return
+      }
       if(action==='history'){
         const state=manualHistoryState(bounds,Date.parse(historyStart),Date.parse(historyEnd),Date.now())
         if(!state)throw new Error('יש לבחור התחלה שכבר התרחשה וסיום מאוחר יותר, בתוך שעות המשימה')
@@ -70,8 +91,21 @@ export function LiveAssignmentEditor({mission,day,occurrence,slots,people,select
       <p className="font-semibold">{mission.name} · {day}</p>
       <label>פעולה<select className={field} disabled={busy} value={action} onChange={e=>{setAction(e.target.value as Action);resetHistory();setAllow(false)}}>
         <option value="add" disabled={ended}>שיבוץ ידני (נעול)</option><option value="history" disabled={bounds.start>Date.now()}>תיעוד שיבוץ שבוצע בעבר</option><option value="finish">סיום בפועל</option><option value="replace">החלפה מזמן מסוים</option>
-        <option value="cancel">ביטול שיבוץ עתידי</option><option value="lock">נעילה / ביטול נעילה</option><option value="occurrence">שינוי סיום או כמות במופע</option>
+        <option value="split">חלוקה לשני משובצים (נעול)</option><option value="cancel">ביטול שיבוץ עתידי</option><option value="lock">נעילה / ביטול נעילה</option><option value="occurrence">שינוי סיום או כמות במופע</option>
       </select></label>
+      {action==='split'&&<>
+        <p className="text-sm text-stone-600">בחרו מי ביצע את החלק הראשון ומי מבצע את החלק השני. שני החלקים יכסו את המופע ברצף ויישמרו נעולים, לאחר בדיקה ואישור.</p>
+        <label>משובץ לפני החילוף<select className={field} disabled={busy} required value={firstName} onChange={e=>{setFirstName(e.target.value);resetSplit()}}>
+          <option value="">בחר משתמש</option>{people.filter(p=>p.name!==secondName).map(p=><option key={p.name} value={p.name}>{p.name} · {p.rank}</option>)}
+        </select></label>
+        <label>שעת החילוף<input className={field} type="datetime-local" disabled={busy} required value={splitAt} onChange={e=>{setSplitAt(e.target.value);resetSplit()}}/></label>
+        <label>משובץ אחרי החילוף<select className={field} disabled={busy} required value={secondName} onChange={e=>{setSecondName(e.target.value);resetSplit()}}>
+          <option value="">בחר משתמש</option>{people.filter(p=>p.name!==firstName).map(p=><option key={p.name} value={p.name}>{p.name} · {p.rank}</option>)}
+        </select></label>
+        {splitRows&&<div className="rounded-lg bg-emerald-50 p-2 text-xs space-y-1">{splitRows.map(row=><p key={row.memberId}><b>{row.memberId}</b> · <span dir="ltr">{local(new Date(row.startAt)).replace('T',' ')} – {local(new Date(row.endAt)).replace('T',' ')}</span></p>)}</div>}
+        <p className="text-xs text-stone-600">שעות עבר יתועדו בפועל; שעות עתיד יישמרו כתכנון בלבד. לא יוחלף תיעוד קיים סותר.</p>
+        {splitPreview&&<><div role="status" className="rounded-lg bg-emerald-50 p-2 text-xs">{splitPreview.messages.map((message,i)=><p key={i}>{splitPreview.rows[i].memberId}: {message}</p>)}</div><label className="flex gap-2"><input type="checkbox" checked={splitConfirmed} disabled={busy} onChange={e=>setSplitConfirmed(e.target.checked)}/>אני מאשר את החלוקה ואת שעות העבר שבוצעו בפועל, ואת נעילת שני החלקים.</label></>}
+      </>}
       {needsSlot&&<label>שיבוץ<select className={field} required value={id} onChange={e=>setId(e.target.value)}><option value="">בחר שיבוץ</option>{slots.filter(s=>s.id&&!s.cancelled).map(s=><option key={s.id} value={s.id}>{s.memberName} · {s.startHour}–{s.endHour}{s.locked?' (נעול)':''}</option>)}</select></label>}
       {needsMember&&<><SearchBar value={query} onChange={setQuery} placeholder="חיפוש לפי שם"/>
         <label>משתמש<select className={field} disabled={busy} required value={name} onChange={e=>{setName(e.target.value);resetHistory()}}><option value="">בחר משתמש</option>{people.filter(p=>p.name===name||p.name.includes(query.trim())).map(p=><option key={p.name} value={p.name}>{p.name} · {p.rank}</option>)}</select></label>
@@ -98,7 +132,7 @@ export function LiveAssignmentEditor({mission,day,occurrence,slots,people,select
         {allow&&<label>נימוק חובה<textarea required className={field} value={reason} onChange={e=>setReason(e.target.value)}/></label>}
       </>}
       {error&&<p role="alert" className="text-red-700 text-sm">{error}</p>}
-      <button type="submit" disabled={busy||(needsMember&&!name)||(needsSlot&&!slot)||(allow&&!reason.trim())||(action==='add'&&ended)||(action==='history'&&(!historyState||Boolean(historyPreview&&!historyConfirmed)))} className="rounded-xl bg-emerald-600 p-2 text-white disabled:opacity-50">{busy?'בודק ושומר...':action==='history'?(historyPreview?'אישור תיעוד ושמירה':'בדיקת תיעוד עבר'):'אישור ושמירה'}</button>
+      <button type="submit" disabled={busy||(needsMember&&!name)||(needsSlot&&!slot)||(allow&&!reason.trim())||(action==='split'&&(!splitRows||Boolean(splitPreview&&!splitConfirmed)))||(action==='add'&&ended)||(action==='history'&&(!historyState||Boolean(historyPreview&&!historyConfirmed)))} className="rounded-xl bg-emerald-600 p-2 text-white disabled:opacity-50">{busy?'בודק ושומר...':action==='split'?(splitPreview?'אישור ונעילת החלוקה':'בדיקת החלוקה'):action==='history'?(historyPreview?'אישור תיעוד ושמירה':'בדיקת תיעוד עבר'):'אישור ושמירה'}</button>
     </form>
   </PopupComponent>
 }

@@ -380,6 +380,8 @@ export type ScheduleRunReport = {
     timezone: string
     score: number
     quality: { rest: number; hours: number; count: number }
+    optimizationWeights?: { rest: number; hours: number; count: number }
+    priorityPressure?: number
     planningRestRatio?: number | null
     restByCategory?: RestCategorySummary[]
     unfilled: {

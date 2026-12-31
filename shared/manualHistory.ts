@@ -19,3 +19,12 @@ export function manualHistoryState(bounds:Bounds,start:number,end:number,now:num
   if(![bounds.start,bounds.end,start,end,now].every(Number.isFinite)||start>=end||start<bounds.start||end>bounds.end||start>now)return null;
   return end<=now?'completed':'in_progress';
 }
+
+/** A handover is exactly two nonempty continuous segments of the same occurrence. */
+export function manualSplitRows(bounds:Bounds,at:number,first:string,second:string,missionId:string,day:string,now:number):import('./scheduleImport.ts').ScheduleImportRow[]|null {
+  if(![bounds.start,bounds.end,at,now].every(Number.isFinite)||at<=bounds.start||at>=bounds.end||!first||!second||first===second)return null;
+  return [{memberId:first,start:bounds.start,end:at},{memberId:second,start:at,end:bounds.end}].map(row=>({
+    missionId,day,memberId:row.memberId,startAt:new Date(row.start).toISOString(),endAt:new Date(row.end).toISOString(),
+    inProgress:row.start<=now&&row.end>now
+  }));
+}

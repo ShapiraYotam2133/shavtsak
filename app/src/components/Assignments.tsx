@@ -1164,6 +1164,15 @@ export function Assignments() {
               </dl>
             )}
             <p className="text-xs text-stone-600">מדדי האיזון הם ציונים יחסיים של הפיזור, ולא אחוז האנשים ששובצו.</p>
+            {runReport.optimizationWeights && <div className="rounded-xl border border-emerald-200 p-3 text-xs">
+              <p className="font-semibold">משקל האופטימיזציה עבור השיבוץ הזה</p>
+              <dl className="mt-2 grid grid-cols-2 gap-1">
+                <dt>מנוחה מעבר למינימום</dt><dd>{Math.round(runReport.optimizationWeights.rest*100)}%</dd>
+                <dt>איזון שעות עבודה</dt><dd>{Math.round(runReport.optimizationWeights.hours*100)}%</dd>
+                <dt>איזון מספר משימות</dt><dd>{Math.round(runReport.optimizationWeights.count*100)}%</dd>
+              </dl>
+              <p className="mt-2 text-stone-600">המשקל נקבע לפי הפערים לפני השיבוץ. דרישות מנוחה מחייבות אינן חלק מהפשרה.</p>
+            </div>}
             <h3 className="font-semibold">מנוחה במשמרות מלאות</h3>
             <p className="text-xs text-stone-600">משמרות שבהן נדרשת מנוחה לפני ואחרי באורך השווה למשמרת עצמה. יחס המנוחה הוא סך המנוחה חלקי משך המשמרת; 2× הוא ערך ייחוס בלבד.</p>
             {!runReport.restByCategory?.some(metric=>metric.focus) && <p>אין משמרות מתאימות במדגם.</p>}

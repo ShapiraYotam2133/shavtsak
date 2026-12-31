@@ -57,7 +57,7 @@ export class Eligibility {
   private restAllows(member: Member, range: TimeRange, opening: Opening): boolean {
     // Check rest for previous shift
     // Check rest for next shift
-    return member.restConflicts(range,opening.rest).length === 0;
+    return member.restConflicts(range,opening.rest,opening.jobName).length === 0;
   }
 }
 

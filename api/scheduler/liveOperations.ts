@@ -69,7 +69,7 @@ function validate(ctx:Context,job:StoredJob,day:string,memberId:string,span:Time
   if(collisions.length)throw error('overlap','חפיפה עם שיבוץ קיים: '+collisions.join('; '));
   if(!new Eligibility(ctx.ranks).isAllowed(member,opening,true))
     throw error('not_eligible','השיבוץ מתנגש בשיבוץ אחר, בזמינות או בתנאי הכשירות');
-  const conflicts=member.restConflicts(span,opening.rest);
+  const conflicts=member.restConflicts(span,opening.rest,opening.jobName);
   const message=conflicts.map(c=>`${c.side==='before'?'לפני':'אחרי'}: חסרות ${c.missingHours.toFixed(2)} שעות מנוחה ביחס לשיבוץ ${localClock(c.start)}–${localClock(c.end)} (${new Date(c.start).toLocaleDateString('he-IL')})`).join('; ');
   if(conflicts.some(c=>!c.advisory))throw error('rest_required',message+' — דרישת מנוחה מחייבת');
   const earlyDeparture=member.earlyDepartureConflict(span);
@@ -200,14 +200,19 @@ export async function liveEdit(input:LiveInput){
 }
 
 // Import verified historical work or an explicitly designated prepared roster.
-export async function importCompletedAssignments(input: unknown, apply: boolean, allowEarlier = false, planDay?:string, advisoryReason?:string) {
+export async function importCompletedAssignments(input: unknown, apply: boolean, allowEarlier = false, planDay?:string, advisoryReason?:string, manualSplit=false) {
   if(!Array.isArray(input)||input.length<1||input.length>400)throw error('invalid','יש לבחור 1–400 שיבוצים');
+  if(manualSplit){
+    if(input.length!==2||!input[0]||!input[1]||input[0].memberId===input[1].memberId||
+      input[0].missionId!==input[1].missionId||input[0].day!==input[1].day||
+      instant(input[0].endAt)!==instant(input[1].startAt))throw error('invalid','יש לבחור שני אנשים שונים וחילוף רציף באותו מופע');
+  }
   const session=await mongoose.startSession();
   try {
     return await session.withTransaction(async()=>{
       const ctx=await load(session),now=Date.now(),today=dateToDayKey(new Date(now));
-      const isPlan=planDay!==undefined,planWindow=isPlan?activePlanWindow(planDay!,now):null;
-      if(isPlan&&!planWindow)throw error('bad_time','יש לבחור יום תכנון שטרם הסתיים');
+      const preparedMode=planDay!==undefined,planWindow=preparedMode?activePlanWindow(planDay!,now):null;
+      if(preparedMode&&!planWindow)throw error('bad_time','יש לבחור יום תכנון שטרם הסתיים');
       const results: import('../../shared/scheduleImport.ts').ImportRowResult[]=[];
       const pending: MissionOccurrence[]=[],creates:Row[]=[],confirms:Row[]=[],locks:Row[]=[];
       const plannedChecks:{index:number;row:Row;occurrence:MissionOccurrence;span:TimeRange}[]=[];
@@ -216,8 +221,9 @@ export async function importCompletedAssignments(input: unknown, apply: boolean,
           if(!item||typeof item!=='object'||typeof item.memberId!=='string'||typeof item.missionId!=='string'||typeof item.day!=='string')throw error('invalid','יש להשלים משתמש, משימה ויום');
           const start=instant(item.startAt),end=instant(item.endAt);
           const state=workState(start,end,now);
+          const isPlan=preparedMode||(manualSplit&&start>now);
           if(isPlan){
-            if(!withinPlanWindow(planWindow,start,end))throw error('bad_time','השיבוץ אינו שייך ליום התכנון שנבחר');
+            if(!manualSplit&&!withinPlanWindow(planWindow,start,end))throw error('bad_time','השיבוץ אינו שייך ליום התכנון שנבחר');
             if(item.inProgress===true)throw error('invalid','ייבוא תכנון אינו מאשר עבודה בפועל');
           }else{
             if(!state)throw error('bad_time','יש להזין עבודה שכבר התחילה ושעות תקינות');
@@ -250,6 +256,7 @@ export async function importCompletedAssignments(input: unknown, apply: boolean,
           }
           const span={start,end},planned=occurrenceSpan(o);
           if(start<planned.start||end>planned.end)throw error('bad_time','השעות מחוץ לטווח המשימה');
+          if(manualSplit&&((index===0&&start!==planned.start)||(index===1&&end!==planned.end)))throw error('bad_time','החלוקה חייבת לכסות את מלוא המופע');
           const existingRows=ctx.rows.filter(r=>!r.cancelled&&r.memberId===item.memberId);
           const exact=existingRows.find(r=>{
             if(r.jobId!==o!.missionId||rowDay(r)!==o!.day)return false;
@@ -267,7 +274,7 @@ export async function importCompletedAssignments(input: unknown, apply: boolean,
             const confirmation=confirmationAction(exact,start,end,state!);
             if(confirmation==='conflict')throw error('history_protected','קיים תיעוד בפועל בשעות שונות');
             if(!ctx.occurrences.some(x=>x._id===key)){ctx.occurrences.push(o);pending.push(o);}
-            if(confirmation==='duplicate'){results.push({index,action:'duplicate',message:'כבר מתועד'});continue;}
+            if(confirmation==='duplicate'){if(manualSplit&&!exact.locked){exact.locked=true;locks.push(exact);}results.push({index,action:'duplicate',message:'כבר מתועד'});continue;}
             exact.timeline=rowTimeline(exact,ctx);exact.actualStartAt=new Date(start);
             if(completed)exact.actualEndAt=new Date(end);
             exact.done=completed;exact.locked=true;
@@ -293,7 +300,7 @@ export async function importCompletedAssignments(input: unknown, apply: boolean,
           const reason=validate(ctx,storedJobForOccurrence(occurrence),occurrence.day,row.memberId,span,advisoryReason,String(row._id));
           if(reason)row.overrideReason=reason;
         }catch(e){
-          if(e instanceof AssignmentEditError&&isPreparedRosterWarning(e.code)){
+          if(!manualSplit&&e instanceof AssignmentEditError&&isPreparedRosterWarning(e.code)){
             results[index]={...results[index],warning:e.message};
             // Persist the fact that the external roster was accepted despite this warning.
             row.overrideReason=['ייבוא תכנון חיצוני מאושר',e.message,advisoryReason].filter(Boolean).join(' — ');

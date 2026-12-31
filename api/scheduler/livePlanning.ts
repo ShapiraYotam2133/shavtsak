@@ -52,16 +52,16 @@ export function missingSpans(window:TimeRange, assigned:readonly TimeRange[], re
   }
   return layers.flat();
 }
-export function restDeficits(range:TimeRange, rules:RestRules, neighbors:{previous:{end:number;restAfterHours:number;restBeforeHours?:number;restAdvisory:boolean}|null;next:{start:number;restBeforeHours:number;restAfterHours?:number;restAdvisory:boolean}|null}) {
+export function restDeficits(range:TimeRange, rules:RestRules, neighbors:{previous:{end:number;restAfterHours:number;restBeforeHours?:number;restAdvisory:boolean}|null;next:{start:number;restBeforeHours:number;restAfterHours?:number;restAdvisory:boolean}|null}, compatibility?:{current?:boolean;previous?:boolean;next?:boolean}) {
   const hour=3600000;
   const out:{side:'before'|'after';missingHours:number;advisory:boolean}[]=[];
-  if(countsAsRest(rules))return out;
-  if(neighbors.previous&&!countsAsRest(neighbors.previous)){
+  if(compatibility?.current??countsAsRest(rules))return out;
+  if(neighbors.previous&&!(compatibility?.previous??countsAsRest(neighbors.previous))){
     const prior=neighbors.previous, gap=(range.start-prior.end)/hour;
     if(rules.restBeforeHours>gap) out.push({side:'before',missingHours:rules.restBeforeHours-gap,advisory:rules.restAdvisory});
     if(prior.restAfterHours>gap) out.push({side:'before',missingHours:prior.restAfterHours-gap,advisory:prior.restAdvisory});
   }
-  if(neighbors.next&&!countsAsRest(neighbors.next)){
+  if(neighbors.next&&!(compatibility?.next??countsAsRest(neighbors.next))){
     const next=neighbors.next,gap=(next.start-range.end)/hour;
     if(rules.restAfterHours>gap) out.push({side:'after',missingHours:rules.restAfterHours-gap,advisory:rules.restAdvisory});
     if(next.restBeforeHours>gap) out.push({side:'after',missingHours:next.restBeforeHours-gap,advisory:next.restAdvisory});

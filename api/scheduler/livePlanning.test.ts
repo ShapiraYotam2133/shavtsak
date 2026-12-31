@@ -79,7 +79,7 @@ test('scheduler can fill rest-compatible duty immediately after an assigned acti
   const time=(clock:string)=>new Date(day+'T'+clock).getTime();
   const previous=makeAssignmentTimeline({missionId:'active',day,missionName:'Example active',fairnessJobId:'active',startHour:'05:00',endHour:'09:00',requireBreak:true,...heavy});
   const input:SchedulerInput={now:time('09:00'),users:[user],ranks:[{name:'חייל',rankId:1}],jobs:[
-    {id:'rest',name:'Example rest',fairnessJobId:'rest',days:[day],minMembers:1,startHour:'09:00',endHour:'17:00',minRank:'חייל',maxRank:'חייל',qualifications:[],requireBreak:false,preferLastPatrol:false,...restDuty},
+    {id:'rest',name:'כרמל ב׳',fairnessJobId:'rest',days:[day],minMembers:1,startHour:'09:00',endHour:'17:00',minRank:'חייל',maxRank:'חייל',qualifications:[],requireBreak:false,preferLastPatrol:false,...restDuty},
     {id:'next',name:'Example active next',fairnessJobId:'next',days:[day],minMembers:1,startHour:'17:00',endHour:'21:00',minRank:'חייל',maxRank:'חייל',qualifications:[],requireBreak:true,preferLastPatrol:false,...heavy},
   ],doneAssignments:[{memberId:'A',jobId:'active',day,slot:0,done:true,timeline:previous}]};
   const output=Scheduler.plan(input);

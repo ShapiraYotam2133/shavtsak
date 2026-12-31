@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {balancedRestPenalty,countPenalty,excessCountGap,priorityCategory} from './optimizationQuality.ts';
+import {balancedRestPenalty,countPenalty,excessCountGap,priorityCategory,priorityPressure,qualityWeights,mandatoryDutyRest} from './optimizationQuality.ts';
 import {boundedSearch} from './boundedSearch.ts';
 import {Member} from './member.ts';
 import {Scheduler} from './scheduler.ts';
@@ -78,5 +78,45 @@ test('effective rest prioritizes longer recovery since active work without treat
   assert.equal(b.nearestShift(now,true).previous?.end,12*h);
   assert.ok(a.restDistance(now)<b.restDistance(now));
   // The policy-specific hard constraint calculation remains separate.
-  assert.equal(b.nearestShift(now).previous,null);
+  assert.equal(b.nearestShift(now).previous?.end,12*h);
+});
+
+test('adaptive weights prioritize a 4 versus 2 gap but leave recovery as a positive objective',()=>{
+ const fair=qualityWeights(priorityPressure([4,4]));
+ const skew=qualityWeights(priorityPressure([4,2]));
+ assert.equal(fair.rest,.5);
+ assert.ok(skew.count>skew.rest);
+ assert.ok(skew.rest>0);
+ assert.ok(Math.abs(skew.rest+skew.hours+skew.count-1)<1e-9);
+});
+test('named duties have mandatory minima and only named effective rest can occupy a recovery window',()=>{
+ const rules={restBeforeHours:0,restAfterHours:0,restAdvisory:true},h=3600000;
+ assert.deepEqual(mandatoryDutyRest('סיור',rules),{restBeforeHours:8,restAfterHours:8,restAdvisory:false});
+ assert.deepEqual(mandatoryDutyRest('ש.ג',rules),{restBeforeHours:4,restAfterHours:4,restAdvisory:false});
+ assert.equal(mandatoryDutyRest('כרמל א׳',rules).restAfterHours,4);
+ const m=new Member(user('A'),1);
+ m.credit('patrol',{start:0,end:8*h},false,{missionName:'סיור',startHour:'05:00'});
+ assert.ok(m.restConflicts({start:8*h,end:12*h},rules,'מטבח').length);
+ assert.equal(m.restConflicts({start:8*h,end:12*h},rules,'כרמל ב׳').length,0);
+ m.credit('standby',{start:8*h,end:16*h},false,{missionName:'כרמל ב׳',startHour:'13:00'});
+ assert.equal(m.restConflicts({start:16*h,end:24*h},mandatoryDutyRest('סיור',rules),'סיור').length,0);
+ assert.ok(m.restConflicts({start:15*h,end:23*h},mandatoryDutyRest('סיור',rules),'סיור').length);
+});
+
+test('the adaptive objective can choose the less-used person with minimum rest, but never with insufficient rest',()=>{
+ const job={id:'night',name:'סיור - לילה',fairnessJobId:'night',days:[day],minMembers:1,startHour:'21:00',endHour:'05:00',minRank:'חייל',maxRank:'חייל',qualifications:[],requireBreak:true,restBeforeHours:8,restAfterHours:8,preferLastPatrol:false};
+ const input:SchedulerInput={now:new Date(day+'T05:00:00').getTime(),ranks:[{name:'חייל',rankId:1}],users:[user('A'),user('B')],jobs:[job],doneAssignments:[]};
+ for(const [memberId,count] of [['A',4],['B',2]] as const)for(let i=0;i<count;i++){
+  const d='2026-02-'+String(i+1).padStart(2,'0');
+  input.doneAssignments.push({memberId,jobId:'night',day:d,slot:0,done:true,timeline:{occurrenceKey:'night|'+d,missionName:job.name,fairnessJobId:'night',startHour:'21:00',endHour:'05:00',startAt:new Date(d+'T21:00'),endAt:new Date('2026-02-'+String(i+2).padStart(2,'0')+'T05:00'),requireBreak:true,restBeforeHours:8,restAfterHours:8}});
+ }
+ for(const [memberId,startHour,endHour] of [['A','01:00','05:00'],['B','09:00','13:00']] as const){
+  input.doneAssignments.push({memberId,jobId:'earlier',day,slot:0,done:true,timeline:{occurrenceKey:'earlier|'+day,missionName:'מטבח',fairnessJobId:'earlier',startHour,endHour,startAt:new Date(day+'T'+startHour),endAt:new Date(day+'T'+endHour),requireBreak:false,restBeforeHours:0,restAfterHours:0}});
+ }
+ const adaptive=Scheduler.plan(input);
+ assert.equal(adaptive.assignments[0]?.memberId,'B');
+ assert.ok(adaptive.report.optimizationWeights.count>adaptive.report.optimizationWeights.rest);
+ const previous=input.doneAssignments.at(-1)!.timeline!;
+ previous.endAt=new Date(day+'T14:00');previous.endHour='14:00';
+ assert.equal(Scheduler.plan(input).assignments[0]?.memberId,'A');
 });

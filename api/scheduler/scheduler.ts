@@ -2,7 +2,7 @@ import { openingWindow } from '../../shared/planningWindow.ts';
 import { RANKS } from '../../shared/systemTypes.tsx';
 import { dayTimeToMiliseconds, rankLevels, shiftDay } from '../globals.ts';
 import { meanRestRatio, restRatio, summarizeRest } from './restQuality.ts';
-import {balancedRestPenalty,countPenalty,normalizedSpread,priorityCategory,isRestCreditTask} from './optimizationQuality.ts';
+import {balancedRestPenalty,countPenalty,normalizedSpread,priorityCategory,isRestCreditTask,priorityPressure,qualityWeights,weightedQuality} from './optimizationQuality.ts';
 import { boundedSearch } from './boundedSearch.ts';
 import { Eligibility } from './eligibility.ts';
 import { Fairness } from './fairness.ts';
@@ -93,8 +93,7 @@ export class Scheduler {
     const movable = openings.filter(opening => !fixed(opening));
     const baseline = new Map<Opening, Member>();
     for (const [opening,member] of original) {
-      if (fixed(opening)) place(opening,member);
-      else baseline.set(opening,member);
+      if (!fixed(opening)) baseline.set(opening,member);
     }
     // Compare members who could actually cover at least one of today's openings.
     // A person absent for the entire relevant shift is not a current peer.
@@ -114,6 +113,11 @@ export class Scheduler {
         priorityCohorts.set(key,set);
       }
     }
+    // Fix weights against the saved history, before placing ANY generated seats.
+    // Recomputing weights for each candidate would make plans incomparable.
+    const pressure=Math.max(0,...[...priorityCohorts].map(([key,g])=>priorityPressure([...g].map(m=>m.priorityCountOf(key)))));
+    const weights=qualityWeights(pressure);
+    for(const [opening,member] of original)if(fixed(opening))place(opening,member);
     // Overall hours are compared within peers with the same current eligible categories.
     const hourCohorts=new Map<string,Member[]>();
     for(const m of members){
@@ -146,21 +150,22 @@ export class Scheduler {
       // Cap the planning credit to avoid rewarding a distant historic shift or
       // absent time as if it were unlimited rest. Both sides are evaluated.
       const duration=(range.end-range.start)/3600000;
-      return {duration,before:Math.max(0,Math.min(24,before)),after:Math.max(0,Math.min(24,after))};
+      return {duration,before:Math.max(0,Math.min(24,before)),after:Math.max(0,Math.min(24,after)),requiredBefore:Math.max(opening.rest.restBeforeHours,neighbors.previous?.restAfterHours??0),requiredAfter:Math.max(opening.rest.restAfterHours,neighbors.nextBeforeHours)};
     });
     const planningRestRatio=()=>meanRestRatio(restSamples().map(s=>restRatio(s.duration,s.before,s.after)));
     const metrics = () => {
       const samples=restSamples();
-      const rest = balancedRestPenalty(samples.flatMap(s=>[2*s.before/s.duration,2*s.after/s.duration]));
+      const rest = balancedRestPenalty(samples.flatMap(s=>[2*Math.max(0,s.before-s.requiredBefore)/s.duration,2*Math.max(0,s.after-s.requiredAfter)/s.duration]));
       const hours = mean([...hourCohorts.values()].filter(g=>g.length>1).map(g=>normalizedSpread(g.map(m=>m.workHours()))));
       const ordinary = [...comparable].filter(([,g])=>g.size>1).map(([id,g])=>countPenalty([...g].map(m=>m.countOf(id))));
       const priority = [...priorityCohorts].filter(([,g])=>g.size>1).map(([key,g])=>countPenalty([...g].map(m=>m.priorityCountOf(key))));
       const priorityPenalty=priority.length ? .5*mean(priority)+.5*Math.max(...priority) : 0;
       const ordinaryPenalty=ordinary.length ? .5*mean(ordinary)+.5*Math.max(...ordinary) : 0;
-      const count = priority.length ? .45*ordinaryPenalty+.55*priorityPenalty : ordinaryPenalty;
+      const priorityShare=.55+.35*pressure;
+      const count = priority.length ? (1-priorityShare)*ordinaryPenalty+priorityShare*priorityPenalty : ordinaryPenalty;
       return { rest, hours, count };
     };
-    const score = () => { const m=metrics(); return .5*m.rest+.3*m.hours+.2*m.count; };
+    const score = () => weightedQuality(metrics(),weights);
     const search = boundedSearch({
       items:movable, incumbent:baseline, score, place, release,
       candidates:opening => fairness.rank(cohorts.get(opening.fairnessJobId)??[], Scheduler.eligibleFor(opening,cohorts,eligibility),opening.fairnessJobId,isRestCreditTask(opening.jobName)?null:opening.range(),priorityCategory(opening.jobName,opening.startHour)),
@@ -176,7 +181,7 @@ export class Scheduler {
       const viable = free.filter(member=>eligibility.isAllowed(member,opening));
       const candidates = free.map(member=>{
         const prior=member.nearestShift(range).previous;
-        const rest=member.restConflicts(range,opening.rest);
+        const rest=member.restConflicts(range,opening.rest,opening.jobName);
         return {name:member.name, hoursSincePrevious:prior?(range.start-prior.end)/3600000:null,
           missingBefore:Math.max(0,...rest.filter(r=>r.side==='before').map(r=>r.missingHours)),
           missingAfter:Math.max(0,...rest.filter(r=>r.side==='after').map(r=>r.missingHours)),
@@ -190,7 +195,7 @@ export class Scheduler {
     return {assignments, report:{required:openings.length,filled:assignments.length,unfilled,
       exhaustive:search.complete&&!dependencies,dependenciesPreserved:dependencies, nodes:search.nodes,
       timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
-      score: .5*quality.rest+.3*quality.hours+.2*quality.count, quality, planningRestRatio:planningRestRatio(), restByCategory:summarizeRest(observedRest())}};
+      score: weightedQuality(quality,weights), quality, optimizationWeights:weights, priorityPressure:pressure, planningRestRatio:planningRestRatio(), restByCategory:summarizeRest(observedRest())}};
   }
 
   // Return the eligible members for an opening

@@ -1,3 +1,4 @@
+import {priorityPressure,qualityWeights} from './optimizationQuality.ts';
 import { HEBREW_COLLATION } from './constants.tsx';
 import type { Member } from './member.ts';
 import type { TimeRange } from './types.ts';
@@ -32,6 +33,7 @@ export class Fairness {
     const work=members.map(m=>m.workHours());
     const workMean=work.reduce((a,b)=>a+b,0)/Math.max(1,work.length);
     const workSpan=Math.max(1,...work);
+    const weights=qualityWeights(priority?priorityPressure(eligible.map(m=>m.priorityCountOf(priority))):0);
     const ranked = [...eligible];
     ranked.sort((mem_l, mem_r) => {
       // Sort by gap from the mean
@@ -41,7 +43,7 @@ export class Fairness {
         const hoursFairness = .5*(member.hoursOf(jobId)-meanHours)/hourSpan+.5*(member.workHours()-workMean)/workSpan;
         const priorityFairness=priority?(member.priorityCountOf(priority)-priorityMean)/prioritySpan:countFairness;
         const historicalCount=priority?.length ? .25*countFairness+.75*priorityFairness : countFairness;
-        return 0.2*historicalCount + 0.3*hoursFairness + 0.5*(range ? member.restDistance(range) : 0);
+        return weights.count*historicalCount + weights.hours*hoursFairness + weights.rest*(range ? member.restDistance(range) : 0);
       };
       const gap = score(mem_l)-score(mem_r);
       if (Math.abs(gap)>1e-10) return gap;

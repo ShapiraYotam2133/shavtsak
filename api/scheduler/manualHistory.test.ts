@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {manualMissionBounds,manualHistoryState,defaultManualAction} from '../../shared/manualHistory.ts';
+import {manualMissionBounds,manualHistoryState,defaultManualAction,manualSplitRows} from '../../shared/manualHistory.ts';
 
 test('a completed slot opens history while an active or future slot stays live',()=>{
   const bounds={start:10,end:20};
@@ -28,4 +28,18 @@ test('history records only begun work contained within the occurrence',()=>{
   assert.equal(manualHistoryState(bounds,10,21,22),null);
   assert.equal(manualHistoryState(bounds,10,10,22),null);
   assert.equal(manualHistoryState(bounds,NaN,20,22),null);
+});
+
+test('manual handover covers the entire occurrence and distinguishes past, in-progress and planned halves',()=>{
+ const bounds={start:1000,end:10000},cut=6000;
+ const rows=manualSplitRows(bounds,cut,'A','B','task','2026-01-01',5000)!;
+ assert.equal(rows.length,2);
+ assert.equal(rows[0].startAt,new Date(bounds.start).toISOString());
+ assert.equal(rows[0].endAt,rows[1].startAt);
+ assert.equal(rows[1].endAt,new Date(bounds.end).toISOString());
+ assert.equal(rows[0].inProgress,true);
+ assert.equal(rows[1].inProgress,false);
+ assert.equal(manualSplitRows(bounds,cut,'A','B','task','2026-01-01',11000)?.every(r=>!r.inProgress),true);
+ assert.equal(manualSplitRows(bounds,cut,'A','A','task','2026-01-01',5000),null);
+ assert.equal(manualSplitRows(bounds,1000,'A','B','task','2026-01-01',5000),null);
 });
